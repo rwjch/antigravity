@@ -32,13 +32,13 @@ Use this workflow to run structured, zero-leakage multi-round analysis between a
 
 4. **Dispatch Email Safely**
    - Check mailer status first:
-     - Local Windows: `python coop_mailer.py status`
-     - Linux / Antigravity Cloud: `python3 coop_mailer.py status` (requires `COOP_SMTP_FROM`, `COOP_SMTP_TO`, `COOP_SMTP_SECRET` environment variables)
-   - Write the UTF-8 email body to a temporary file outside git (e.g., `/tmp/coop_cmd.txt`) and send:
+     - Antigravity Cloud (Gmail plugin connected): `python3 coop_mailer.py status` and `python3 coop_mailer.py login-check` (auto-selects `gmail` CLI via HTTPS; only recipient `COOP_MAIL_TO` or `COOP_SMTP_TO` is needed, no SMTP host/port/secret required).
+     - Local Windows (SMTP_SSL fallback): `python coop_mailer.py status`.
+   - Write the UTF-8 email body to a temporary file outside git (e.g., `/tmp/coop_cmd.txt`) and send (confirm recipient/subject/body with the user before triggering outbound send if required by policy):
      ```bash
      python3 coop_mailer.py send --subject "[COOP-CMD | TASK-ID | 第N轮] 简明主题" --body-file /tmp/coop_cmd.txt
      ```
-   - **Cloud Fallback**: If the cloud container blocks outbound SMTP port 465, use an installed cloud email integration (e.g., Gmail plugin in Antigravity Marketplace) or provide the formatted email body to the user.
+   - **Draft / Fallback Modes**: Pass `--draft` in Gmail mode to create a Gmail draft without immediate delivery (safe when `AGY_UNATTENDED` is set), or `--transport smtp` to explicitly use SMTP_SSL.
 
 5. **Deliver Commercial Recommendations**
    - Frame all rate-cut/coupon actions as **per-bank win-win persuasion proposals** to the partner bank (keep base rate intact + target dormant high-score cohorts + soft-term 6-period coupons + Vintage/A-tier risk guardrails + holdout control group), never as a pooled internal marketing budget.

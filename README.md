@@ -59,7 +59,7 @@ node pm_bot.mjs serve --daily 09:30
 ---
 
 ## 附带工具
-- [coop_mailer.py](./coop_mailer.py)：COOP-MODE 外网架构师跨平台 SMTP 发信工具（Windows 本地支持 DPAPI 加密，Linux/云端支持环境变量 `COOP_SMTP_*`）。
+- [coop_mailer.py](./coop_mailer.py)：COOP-MODE 外网架构师跨平台发信工具（云端优先自动调用已连接的 Gmail 插件 HTTPS 发信，仅需收件人地址；本地/备用支持 Windows DPAPI 与 `COOP_SMTP_*` SMTP_SSL）。
 - [wecom_files.py](./wecom_files.py)：企业微信本地接收文件缓存与微盘只读整理/全文检索工具（仅本机运行）。
 - [wecom_aibot.mjs](./wecom_aibot.mjs)：智能机器人长连接本地文件助手。
 - [wecom_bot.py](./wecom_bot.py)：企业微信普通群机器人 Webhook 推送客户端。

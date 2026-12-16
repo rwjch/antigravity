@@ -14,7 +14,7 @@
   - **你（云端/外网 Agent = 架构师）**：负责顶层分析框架、统计防坑设计、疑难诊断推理、多轮验收与最终商业方案；**你看不到内网代码、数据库和内网屏幕**。
   - **内网执行官（公司内网 AI 研究员）**：拥有内网 SparkSQL 2.3 数仓与项目目录访问权限，负责实查表结构与字段口径、跑聚合 SQL、落盘结果，并在屏幕按紧凑分隔符格式输出零明细 `[COOP-REPORT]`。
   - **操作员（用户）**：负责在内网收邮件转交指令，并把内网屏幕的 `[COOP-REPORT]` 拍照发给你。
-- **指令传输工具**：[coop_mailer.py](./coop_mailer.py)（支持 Windows 本地 DPAPI 加密与 Linux/云端环境变量 `COOP_SMTP_*` 双模式；详见第 5 节云端运行边界）。
+- **指令传输工具**：[coop_mailer.py](./coop_mailer.py)（云端默认自动走已连接的 **Gmail 插件** HTTPS 发信，仅需配置收件人 `COOP_MAIL_TO` 或 `COOP_SMTP_TO`；同时兼容 Windows 本地 DPAPI 与 Linux `COOP_SMTP_*` SMTP_SSL 备用模式；详见第 5 节）。
 
 ### 工作线 B：企业微信合规办公工具集（已阶段性沉淀、按需复用）
 - [pm_bot.mjs](./pm_bot.mjs) + [pm/commands.mjs](./pm/commands.mjs) + [pm/smartsheet_client.mjs](./pm/smartsheet_client.mjs)：基于官方 WebSocket 长连接与 `@wecom/cli` 的群聊项目管理机器人（已修复 SmartSheet `FIELD_TYPE_*` 枚举，10 项自测通过）。
@@ -84,7 +84,7 @@
 | 能力 | 本地 Windows | Antigravity 云端（Remote Agents Linux 容器） |
 |---|---|---|
 | 代码阅读/修改、Git 提交、分析推理、看内网汇报照片、写 `[COOP-CMD]` | ✅ 完全支持 | ✅ 完全支持（核心工作流无损迁移） |
-| `coop_mailer.py` 跨平台发邮件 | ✅ Windows DPAPI 自动读取 | ⚠️ 支持读取环境变量 `COOP_SMTP_*`，但需确认云端沙盒是否允许出站 TCP 465；若受限，建议在云端 **Customizations → Marketplace** 安装 **Gmail** 插件或改走 HTTPS 邮件 API |
+| `coop_mailer.py` 跨平台发邮件 | ✅ Windows DPAPI 自动读取（SMTP_SSL） | ✅ 默认自动调用已连接的 **Gmail 插件**（HTTPS REST API，不走 465 端口），云端仅需保留收件人环境变量 `COOP_MAIL_TO` 或 `COOP_SMTP_TO`（其余 `COOP_SMTP_*` 非必需）；亦支持 `--draft` 草稿与 `--transport smtp` 备用 |
 | `pm_bot.mjs test --offline` / `coop_mailer.py self-test` | ✅ 零依赖直接运行 | ✅ 零依赖直接运行（已配 `setup.sh`） |
 | `wecom_files.py`（读本机企微文件缓存） | ✅ 仅本机可用 | ❌ 云端无本机企微目录，不迁移 |
 | 本地涉密终稿报告与 `.env.local` / `.dpapi` | ✅ 留存本机做冷备份 | ❌ 已通过 `.gitignore` 严禁上云；如需云端参考脱敏文档，按需手动上传 |
