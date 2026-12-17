@@ -24,12 +24,12 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
    - **Round 3 (Targeted Anomaly & Pilot Sizing — Optional)**: Investigate only specific anomalies or causal confounders exposed by Round 2, then close with `[COOP-END]`.
    - Always present the research blueprint to the user for sign-off before sending Round 1 of a new mission.
 
-3. **Draft Two-Part Dense-Pack Instruction (`[COOP-CMD]` or `[COOP-END]`)**
+3. **Draft Two-Part Dense-Pack 4.0 Instruction (`[COOP-CMD]` or `[COOP-END]`)**
    - **Part 1 (Architect Analysis Sync)**: Share verified conclusions, cloud calculations, corrections, and archival instructions so intranet local notes stay aligned.
-   - **Part 2 (New Instructions + Dense-Pack Table Specs)**:
+   - **Part 2 (New Instructions + Dense-Pack 4.0 Spec)**:
      - Keep to 3–6 consolidated read-only SQL tasks per round (encourage shared CTE/temp-table reuse).
-     - Enforce **Dense-Pack Spec**: `=== [T编号 表名 | 口径] ===` header anchors, `|` column delimiters, `;` row delimiters, no Markdown table borders, no extra spaces, no thousands commas, minimal line breaks, full controllable enumerations (no Top-N truncation), and explicit numerator/denominator sample counts alongside every rate/average.
-     - Reiterate the **Zero-Detail-Row Red Line** (strictly metadata + aggregates only).
+     - Enforce **Dense-Pack 4.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen `dp4_view.html` (white background, bold black monospace, 2–3 newspaper columns, subtle 3-column color bands, 1px borders replacing delimiters, keyboard `Left/Right` pagination, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `W97/C97/G97` per 25-row block). Never use opaque QR/Base64/compressed encodings.
+     - Reiterate the **Zero-Detail-Row Red Line** (strictly human-auditable metadata + aggregates only).
      - Prepend `[开启合作模式]` when starting a new mission ID or reopening after `[COOP-END]`.
 
 4. **Dispatch Email Safely**
@@ -42,8 +42,9 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
      ```
    - **Draft / Fallback Modes**: Pass `--draft` in Gmail mode to create a Gmail draft without immediate delivery, or `--transport smtp` to force SMTP_SSL.
 
-5. **Audit Incoming Dense-Pack `[COOP-REPORT]` Photos & Compute in Cloud**
-   - For high-density screenshots, crop into horizontal bands (e.g. via Python `PIL` into conversation `scratch/`, never inside the Git repo) to verify every digit at 100% precision.
+5. **Audit Incoming Dense-Pack `[COOP-REPORT]` Photos & Run Cloud 2D FEC**
+   - Slice high-resolution screenshots into native-resolution panel crops via Python `PIL` (in conversation `scratch/`, never inside the Git repo) so Vision reads every digit at 1:1 sharpness.
+   - Validate every transcribed Dense-Pack 4.0 block with `dp4_codec.validate_block()` (`W97`/`C97`/`G97`). For any flagged `(row, col)`, crop at 4× magnification and re-verify until 100% checksum PASS.
    - Check every statistical trap: right-censoring (FPD / MOB3 / 1–3 period early payoff / 30-day draw rate), static delinquency denominator shrinkage vs Vintage curves, score-tier vs in-loan warning confusion (`inloan_risk_level` / `four_quality_type`), missing-score cohorts, and first-loan vs repeat-loan Simpson's paradox.
    - Perform secondary re-weighting, price elasticity, duration-adjusted NIM break-even, and pilot sizing in cloud memory/scratch scripts (never commit real bank figures to Git).
 
