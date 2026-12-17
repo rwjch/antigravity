@@ -183,9 +183,9 @@ def render_dp4_html(
     tables: list[dict[str, Any]],
     notes: list[str] | None = None,
     *,
-    columns_per_page: int = 3,
+    columns_per_page: int = 2,
     rows_per_block: int = DEFAULT_BLOCK_ROWS,
-    blocks_per_page: int = 9,
+    blocks_per_page: int = 6,
 ) -> str:
     """
     Render a standalone zero-dependency full-screen HTML viewer (`dp4_view.html`).
@@ -234,7 +234,7 @@ def render_dp4_html(
             f'<section class="page{active}" data-page="{p_idx}">'
             '<header class="topbar">'
             f'<div class="mtitle">{html.escape(mission_title)}</div>'
-            f'<div class="pnav">PAGE {p_idx}/{total_pages} | F11全屏 | ←/→翻页 | MOD97-2D-FEC</div>'
+            f'<div class="pnav">PAGE {p_idx}/{total_pages} | F11全屏 | ←/→翻页 | 1/2/3栏 | +/-字号 | MOD97-2D-FEC</div>'
             '</header>'
             f'<div class="dictbox">{dict_html}</div>'
             f'<div class="grid cols-{columns_per_page}">{"".join(p_blocks)}</div>'
@@ -248,19 +248,20 @@ def render_dp4_html(
 <title>{html.escape(mission_title)} - Dense-Pack 4.0</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{background:#fff;color:#000;font-family:Consolas,"JetBrains Mono","Courier New",monospace;font-size:11px;line-height:1.15;padding:4px 6px}}
+:root{{--fs:11px}}
+body{{background:#fff;color:#000;font-family:Consolas,"JetBrains Mono","Courier New",monospace;font-size:var(--fs);line-height:1.14;padding:4px 6px}}
 .page{{display:none}}
 .page.active{{display:block}}
-.topbar{{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #000;padding-bottom:2px;margin-bottom:3px;font-weight:700;font-size:12px}}
-.pnav{{font-size:11px;background:#000;color:#fff;padding:1px 6px}}
-.dictbox{{border:1px solid #000;background:#f7f7f7;padding:2px 5px;margin-bottom:4px;font-size:10.5px;font-weight:600;word-break:break-all}}
+.topbar{{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #000;padding-bottom:2px;margin-bottom:3px;font-weight:700;font-size:calc(var(--fs) + 1px)}}
+.pnav{{font-size:var(--fs);background:#000;color:#fff;padding:1px 6px}}
+.dictbox{{border:1px solid #000;background:#f7f7f7;padding:2px 5px;margin-bottom:4px;font-size:calc(var(--fs) - 0.5px);font-weight:600;word-break:break-all}}
 .dline{{margin:1px 0}}
 .grid{{column-gap:8px}}
 .grid.cols-1{{column-count:1}}
 .grid.cols-2{{column-count:2}}
 .grid.cols-3{{column-count:3}}
-.blk{{break-inside:avoid;margin-bottom:6px;border:1px solid #000}}
-.btitle{{background:#111;color:#fff;font-weight:700;padding:1px 4px;font-size:10.5px}}
+.blk{{break-inside:avoid;margin-bottom:5px;border:1px solid #000}}
+.btitle{{background:#111;color:#fff;font-weight:700;padding:1px 4px;font-size:calc(var(--fs) - 0.5px)}}
 .btitle .meta{{font-weight:400;color:#dbeafe;margin-left:4px}}
 table{{width:100%;border-collapse:collapse;table-layout:auto;font-variant-numeric:tabular-nums}}
 th,td{{border:1px solid #888;padding:0 2px;text-align:right;white-space:nowrap;font-weight:600;letter-spacing:0.2px}}
@@ -272,7 +273,7 @@ td.rn,th.rn{{background:#f3f4f6;color:#111;text-align:center;font-weight:700;bor
 td.chk,th.chk{{background:#fef3c7;color:#000;font-weight:700;border-left:1.5px solid #000}}
 tfoot td{{border-top:1.5px solid #000}}
 td.g97{{background:#000;color:#fff}}
-.notes{{padding:3px 5px;font-size:10.5px;font-weight:600;background:#fffbeb}}
+.notes{{padding:3px 5px;font-size:calc(var(--fs) - 0.5px);font-weight:600;background:#fffbeb}}
 </style>
 </head>
 <body>
@@ -280,14 +281,21 @@ td.g97{{background:#000;color:#fff}}
 <script>
 (function(){{
   var pages = Array.from(document.querySelectorAll('.page'));
-  var cur = 0;
+  var grids = Array.from(document.querySelectorAll('.grid'));
+  var cur = 0, fs = 11;
   function show(i){{
     cur = Math.max(0, Math.min(pages.length - 1, i));
     pages.forEach(function(p, idx){{ p.classList.toggle('active', idx === cur); }});
   }}
+  function setCols(n){{
+    grids.forEach(function(g){{ g.className = 'grid cols-' + n; }});
+  }}
   document.addEventListener('keydown', function(e){{
     if(e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown'){{ e.preventDefault(); show(cur + 1); }}
     if(e.key === 'ArrowLeft' || e.key === 'PageUp'){{ e.preventDefault(); show(cur - 1); }}
+    if(e.key === '1' || e.key === '2' || e.key === '3'){{ setCols(e.key); }}
+    if(e.key === '+' || e.key === '='){{ fs = Math.min(15, fs + 0.5); document.documentElement.style.setProperty('--fs', fs + 'px'); }}
+    if(e.key === '-' || e.key === '_'){{ fs = Math.max(8.5, fs - 0.5); document.documentElement.style.setProperty('--fs', fs + 'px'); }}
   }});
 }})();
 </script>
