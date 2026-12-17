@@ -30,13 +30,13 @@
 3. **无损宽表透传 × 2~3 轮大纵深**：
    - 标准研究项目压缩为 **2~3 轮**：第 1 轮（元数据全景 + 口径锁死 + 全量基线底表）→ 第 2 轮（全量多维交叉矩阵包）→ 第 3 轮（按需：异常狙击与试点验证）。
    - 凡枚举可控维度（全量机构、月度序列、模型分档、券种/利率分桶、首复贷）一律**全量输出不截断**，每个比率/均值必带样本量（笔数/户数/金额）；内网不再写长篇商业汇总，把计算与综合交给外网架构师。
-4. **两段式指令 + Dense-Pack 4.0 光学数据总线规范（自第 2 轮起常驻生效）**：
-   - 邮件固定分两段：**第一部分（架构师阶段性结论与思考同步）** + **第二部分（本轮 3~6 条合并聚合 SQL 与输出清单）**。
-   - 合作模式下每轮统一采用 **Dense-Pack 4.0**（配套编解码与校验工具见 [dp4_codec.py](./dp4_codec.py)）：内网 Python 直出全屏 `dp4_view.html`（白底黑字粗体等宽、2~3 栏分栏、3 列蓝白交替色带、1px 单元格边框省分隔符、`←/→` 翻页、顶部 `@D` 纯 ASCII 字典 + `@U` 整数缩放 + 只吐正交原始原子量 + 每 25 行块附 2D 加权模 97 校验 `W97/C97/G97`）；禁用二维码/彩码/Base64 保持 100% 透明可审计。
+4. **两段式指令 + Dense-Pack 5.0 无表格连续流光学总线规范（常驻生效）**：
+   - 邮件固定分两段：**第一部分（架构师阶段性结论、深度批判与思考同步）** + **第二部分（本轮 3~6 条合并聚合 SQL 与输出清单）**。
+   - 合作模式下每轮统一采用 **Dense-Pack 5.0**（配套编解码与校验工具见 [dp4_codec.py](./dp4_codec.py)，彻底废弃旧版 HTML `<table>` 布局）：内网 Python 直出无表格连续等宽流 `dp5_view.html`（白底黑字 `13.5px` Chrome 实测字号、奇偶记录白/极浅蓝微底纹 + 蓝字行号、逗号/竖线 `<wbr>` 零断字换行、内层 `#flow.offsetHeight` JS 二分动态切页实现 98%~99% 满屏零留白、`←/→` 翻页、`+/-` 调字号、顶部 `@D` 字典 + 整数缩放 + 只吐正交原始原子量 + 每 40 条附 2D 加权模 97 校验 `~W97;` / `[C:...|G97]`）；凡改动渲染器须先在云端无头 Chrome 实测截图与上传压缩核验；禁用二维码/彩码/Base64 保持 100% 透明可审计。
 5. **真实商业决策机制（极其关键！）**：
    - 我方**没有统一统筹的“公司自有营销预算池”**，不存在“把 A 行预算挪给 B 行”的跨行统筹；
    - 真实机制是 **单行独立提案**：若分析认为某合作银行值得降息/发券/改券，由业务侧向**该行行方**提双赢建议，只要说服该行行方点头同意即可落地。
-   - 因此所有研究与测算，必须直接服务于 **「替该行行方算清净息差增量（NIM）、久期拉长、不良稀释与控险试点护栏」** 的硬核财务与风控账本！
+   - 因此所有研究与测算，必须先彻底打穿各行底层产品基因、长账龄风险与因果弹性，再直接服务于 **「替该行行方算清净息差增量（NIM）、久期拉长、不良稀释与控险试点护栏」** 的硬核财务与风控账本！
 
 ---
 
@@ -48,13 +48,13 @@
 - **核心表与连接键**：
   - 授信宽表：`dw_fx.dmd_credit_info_a_d_v2`（仅此表含 `department`；`final_result='success'` 为核准；按 `merchant + uin` 去重取近窗口首笔成功授信；不含通用 `credit_score`）。
   - 授信决策/模型结果表：`dwd.dwd_rc_ilog_exp_credit_model_a_d`（含已核实授信主分字段）、`dwd.dwd_rc_ilog_exp_credit_result_a_d`（`sx_score`、`sx_cust_lv`）、`dwd.dwd_ilog_results`（`dt` 为快照日非业务日，历史按 `update_time` 过滤，`sx_score` 需 `cast`）。
-  - 提现/借据主表：`dw_fx.dmd_withdraw_info_a_d`（`norm_rate`、`dedu_rate`、`his_withdraw_cnt`、`channel1`、`repay_type` 及常用提现/行为模型分如 `inloan_model_beh_v3` 等；**注意该表无 `phone_en`、`cust_id` 与审批状态字段**）；提现模型结果表 `dwd.dwd_rc_ilog_exp_withdraw_model_a_d`（含已核实提现主分字段）。
+  - 提现/借据主表：`dw_fx.dmd_withdraw_info_a_d`（`norm_rate`、`dedu_rate`、`his_withdraw_cnt`、`channel1`、`repay_type` 及常用提现/行为模型分如 `inloan_model_beh_v3` 等；**注意该表无 `phone_en`、`cust_id` 与审批状态字段，且 `channel1` 在核心机构高达 95%+ 为空，不能依赖 `channel1` 切分产品/渠道**）；提现模型结果表 `dwd.dwd_rc_ilog_exp_withdraw_model_a_d`（含已核实提现主分字段）。
   - 提现审批链路三表（已实查核实）：`dwd.dwd_loan_withdraw_apply_a_d`（申请）、`dwd.dwd_loan_withdraw_audit_a_d`（二审审核，`audit_status_desc` 为 `accept/reject`，含细分拒单码 `audit_result`，无审级字段）、`dwd.dwd_loan_withdraw_a_d`（放款交易）。
   - 跨部门客户关联铁律（极其关键）：`uin` 为各部门独立生成，跨部门重叠率为 0%；**跨部门自然人关联必须经授信宽表 `uin -> phone_en`（100% 非空）桥接至全公司提现表**；部门内部多机构仍可用 `uin` 直接关联。
   - 额度状态表核查结论：授信宽表本身无冻结/到期日状态字段；底层明细额度表虽含 `lmt_sts`/`lmt_end_dt`/`lmt_freeze_amt`，但其 `org` 无法与绝大多数放款机构码映射，故沉睡油箱活性须结合沉睡时长分段与近 90 天动支/触达实况综合核验。
-  - 借据生命周期表：`dwd.dwd_wide_loans_ious_a_d`（实际结清必看 `close_dt`，严禁用提现表 `int_end_dt`；合同期数与还款方式取 `total_perd` × `rfd_type`）。
+  - 借据生命周期表：`dwd.dwd_wide_loans_ious_a_d`（实际结清必看 `close_dt`，严禁用提现表 `int_end_dt`；合同期数与还款方式取 `total_perd` × `rfd_type`，**需物理验真各 `rfd_type` 是否为先息后本以防 MOB3 假低**）。
   - 成熟期 Y 表：`fx_tmp.dmd_fx_inloan_y_table_trx`（`mob3_max_yq_days >= 30` 算 MOB3 od30；`fx_tmp.ren_vintage_agg_ious` 不覆盖目标部门，不用）。
-  - 营销与触达表：`dwd.dwd_wide_coupon_user_a_d`（`dicount_type_desc`、`coupon_name`、`coupon_free_perd`、`use_coupon_min_loan_perd`、`use_coupon_max_loan_perd`、`invalid_dedu_rule`、`discount_depth` 等规则字段均高非空；`max_discount_amt` 全为 0，实际减免看提现表 `norm_rate - dedu_rate`）、`dwd.dwd_mkt_cpn_use_a_d`、`dwd.dwd_wide_scan_a_d`、`dwd.dwd_mkt_sms_a_d`（无 `uin`，需经 `merchant_code + phone_en -> dwd.dwd_credit` 映射）。
+  - 营销与触达表：`dwd.dwd_wide_coupon_user_a_d`（`dicount_type_desc`、`coupon_name`、`coupon_free_perd`、`use_coupon_min_loan_perd`、`use_coupon_max_loan_perd`、`invalid_dedu_rule`、`send_coupon_platform_desc`、`activity_name`、`discount_depth` 等字段均高非空；`max_discount_amt` 全为 0，实际减免看提现表 `norm_rate - dedu_rate`；**极关键避坑：用券数据同时混杂线下客户经理/支行面客派券与平台线上智能营销自动券，评估唤醒 Lift 必须按发券来源与 `use_tm - send_tm` 时滞剥离内生性**）、`dwd.dwd_mkt_cpn_use_a_d`、`dwd.dwd_wide_scan_a_d`、`dwd.dwd_mkt_sms_a_d`（无 `uin`，需经 `merchant_code + phone_en -> dwd.dwd_credit` 映射）。
   - 已知权限/数据缺口：无外呼表、无触达单价成本表、无银行商务分润与贴息承担方表（4 张结算/分润表报 `AuthorizationException`，`dwd.dwd_col_commission_a_d` 实查为催收分佣表）。
 - **已核实双主分资质体系（极其重要，后续项目直接复用）**：
   - **授信主分**：`credit_model_v5b`（缺分时用 `credit_model_pboc_cycle_v1b` 补齐；均高分为优，业务一部授信覆盖接近 100%，全公司成熟期 MOB3 单调区分度达十余倍）；适合授信结构、首借与沉睡池切分。
@@ -63,8 +63,8 @@
   - **已淘汰/严禁混用字段**：`four_quality_type`（贷后五级分类）、`inloan_risk_level`（贷中预警 `L/RL/M/RH/H`）均不可当准入资质；`zhmodelscore` 非单调不可当连续分；旧分 `sd_common_credit_score_v4`、`a_type_credit_model_v5b`、`na_credit_score`、`credit_score`、`sx_cust_lv`、`sx_score` 覆盖或区分度已实证弱于上述双主分。
 - **分析单元与统计防坑**：
   - 分析单元一律用独立放款机构编码 `merchant_code`（`merchant_alias` 仅集团归口标签）。
-  - 严防右截断：FPD、MOB3、1~3 期早偿（放款日至 `close_dt <= 90` 天）、满 6 期留存（`>= 180` 天）、30 天支用率（核准日满 30 天窗口）均须锁定成熟样本。
-  - 严防辛普森悖论：高资质客群早偿率显著高于低资质客群、且复贷早偿显著高于首借、且不同机构合同期数差异大，所有价格/券种/久期分析必须控制「机构 × 五分位 Q1~Q5 × 首借/复贷 × 合同期数」。
+  - 严防右截断：FPD、MOB3、MOB6、MOB12、1~3 期早偿（放款日至 `close_dt <= 90` 天）、满 6 期留存（`>= 180` 天）、30 天支用率（核准日满 30 天窗口）均须锁定成熟样本并成对输出分子与分母。
+  - 严防辛普森悖论与内生选择偏差：高资质客群早偿率显著高于低资质、复贷早偿显著高于首借、且机构内部多子产品与不同还款方式混杂，所有价格/券种/久期与政策冲击评估必须控制「机构 × 子产品 × 还款方式 × 合同期数 × 五分位 Q1~Q5 × 首复贷」。
 
 ---
 
@@ -72,9 +72,10 @@
 
 - **已归档探索任务：`DEPT1-SCAN`（v1，第 1~6 轮已完成并归档）**
   - **阶段产出**：摸清全部核心表结构与权限缺口；完成第 6 轮双主分口径重校；形成对存量合作银行的初版全景认知。
-- **进行中任务：`DEPT1-STRAT-V2`（业务一部合作银行深度商业诊断与单行提案决策引擎）**
+- **进行中任务：`DEPT1-STRAT-V2`（业务一部合作银行深度业务穿透与因果研究）**
   - **已完成第 1 轮**：完成元数据探针（`phone_en` 跨部关联键、二审审核表、券规则全字段、合同期数枚举、Q1~Q5 全局切线）、全量机构活跃/二审漏斗全景、核心行 18 个月动态与 Vintage 面板、沉睡油箱挤水分层与跨部门五分位基准线。
-  - **当前状态**：已通过 Gmail 发出 **`[COOP-CMD | DEPT1-STRAT-V2 | 第2轮]`**（内含 **Dense-Pack 4.0 永久规范 + `dp4_render.py` 脚本**，以及重构后的 6 大微观立方体：定价弹性立方体、M1~M12 完整本金生存曲线、全量券规则解剖与贴息错配账本、`phone_en` 同部+跨部抢单流向、二审拒单码误杀排雷、`>365d` 超老池活性验真与复贷/渠道衰减），**等待用户回传 `dp4_r2_view.html` 全屏照片**，随后云端自动跑 2D Mod-97 验签 + 弹性/WAL/NIM 建模。
+  - **已完成第 2 轮**：完成 6 大微观立方体 Mod-97 验签与云端建模，同时在深度批判自审中暴露 **5 个核心盲区**（长账龄/先息后本风险假象、线下客户经理面客派券内生性、`channel1` 缺失导致的真实子产品盲区、前端授信申请核准漏斗缺失、结清后 0~3 天过桥倒贷与非核心行停摆生态），故**主动暂缓出商业方案，先彻底打穿业务本质与因果真相**。
+  - **当前状态**：已通过 Gmail 发出 **`[COOP-CMD | DEPT1-STRAT-V2 | 第3轮]`**（内含 Chrome 实测通过的 **Dense-Pack 5.0 永久渲染脚本 `dp4_render.py` v5.0** 与 6 条深度穿透查询 `SQL 0 ~ SQL 5`：`rfd_type` 物理验真与 FPD/MOB3/MOB6/MOB12 长账龄风险、线下经理券 vs 线上异步券时滞去混淆、端到端前端授信漏斗与真实子产品版图、同产品同还款方式政策冲击 DiD 因果弹性、0~3d 过桥循环与客户脱敏画像及全量非核心行生态归档），**等待用户回传 `dp5_r3_view.html` 满屏照片**。
 
 ---
 

@@ -24,11 +24,11 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
    - **Round 3 (Targeted Anomaly & Pilot Sizing — Optional)**: Investigate only specific anomalies or causal confounders exposed by Round 2, then close with `[COOP-END]`.
    - Always present the research blueprint to the user for sign-off before sending Round 1 of a new mission.
 
-3. **Draft Two-Part Dense-Pack 4.0 Instruction (`[COOP-CMD]` or `[COOP-END]`)**
+3. **Draft Two-Part Dense-Pack 5.0 Instruction (`[COOP-CMD]` or `[COOP-END]`)**
    - **Part 1 (Architect Analysis Sync)**: Share verified conclusions, cloud calculations, corrections, and archival instructions so intranet local notes stay aligned.
-   - **Part 2 (New Instructions + Dense-Pack 4.0 Spec)**:
+   - **Part 2 (New Instructions + Dense-Pack 5.0 Spec)**:
      - Keep to 3–6 consolidated read-only SQL tasks per round (encourage shared CTE/temp-table reuse).
-     - Enforce **Dense-Pack 4.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen `dp4_view.html` (white background, bold black monospace, 2–3 newspaper columns, subtle 3-column color bands, 1px borders replacing delimiters, keyboard `Left/Right` pagination, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `W97/C97/G97` per 25-row block). Never use opaque QR/Base64/compressed encodings.
+     - Enforce **Dense-Pack 5.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen **table-free continuous monospace stream** (`dp5_view.html`, ZERO HTML `<table>` padding, `13.5px` Chrome-verified bold Consolas, alternating white/pale-blue spans, `<wbr>` comma/pipe wrapping so no integer splits mid-line, JS `#flow.offsetHeight` binary-search pagination hitting ~98–99% vertical fill, keyboard `Left/Right` & `+/-` font controls, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `~W97;` / `[C:...|G97]` per 40-row block). Whenever modifying the renderer script, verify the exact extracted payload in headless Chrome (`2752×1152` + `1900px` downscale) before emailing. Never use opaque QR/Base64/compressed encodings.
      - Reiterate the **Zero-Detail-Row Red Line** (strictly human-auditable metadata + aggregates only).
      - Prepend `[开启合作模式]` when starting a new mission ID or reopening after `[COOP-END]`.
 
@@ -44,9 +44,9 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
 
 5. **Audit Incoming Dense-Pack `[COOP-REPORT]` Photos & Run Cloud 2D FEC**
    - Slice high-resolution screenshots into native-resolution panel crops via Python `PIL` (in conversation `scratch/`, never inside the Git repo) so Vision reads every digit at 1:1 sharpness.
-   - Validate every transcribed Dense-Pack 4.0 block with `dp4_codec.validate_block()` (`W97`/`C97`/`G97`). For any flagged `(row, col)`, crop at 4× magnification and re-verify until 100% checksum PASS.
-   - Check every statistical trap: right-censoring (FPD / MOB3 / 1–3 period early payoff / 30-day draw rate), static delinquency denominator shrinkage vs Vintage curves, score-tier vs in-loan warning confusion (`inloan_risk_level` / `four_quality_type`), missing-score cohorts, and first-loan vs repeat-loan Simpson's paradox.
-   - Perform secondary re-weighting, price elasticity, duration-adjusted NIM break-even, and pilot sizing in cloud memory/scratch scripts (never commit real bank figures to Git).
+   - Validate every transcribed Dense-Pack 5.0 block with `dp4_codec.validate_block()` (`W97`/`C97`/`G97`). For any flagged `(row, col)`, crop at 4× magnification and re-verify until 100% checksum PASS.
+   - Check every statistical trap: right-censoring (FPD / MOB3 / MOB6 / MOB12 / 1–3 period early payoff / 30-day draw rate), balloon-repayment (`rfd_type` interest-first) MOB3 illusion, offline relationship-manager vs online automated coupon endogeneity (`use_tm - send_tm` lag), cross-product selection bias, static delinquency denominator shrinkage vs Vintage curves, score-tier vs in-loan warning confusion (`inloan_risk_level` / `four_quality_type`), missing-score cohorts, and first-loan vs repeat-loan Simpson's paradox.
+   - Perform secondary re-weighting, DiD causal price elasticity, duration-adjusted NIM break-even, and pilot sizing in cloud memory/scratch scripts (never commit real bank figures to Git).
 
 6. **Deliver Per-Bank Win-Win Commercial Proposals**
    - Frame every action as a **per-bank independent persuasion proposal** to the partner bank's leadership (base rate unchanged + dormant pure-A whitelist + soft-term 6+ period duration lock + Vintage/dual-score risk guardrail + holdout control group + explicit bank-side incremental NIM & delinquency-dilution math), never as a pooled internal marketing budget.
