@@ -14,9 +14,9 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
 
 ## Steps
 
-1. **Load Project Context & Verify Dictionary**
+1. **Load Project Context & Respect Intranet Knowledge Base**
    - Read [HANDOFF.md](../../../HANDOFF.md) first to verify current mission status, archived lessons, confirmed warehouse table/score dictionary, and active constraints.
-   - Never assume undocumented intranet table/column meanings; ask the Researcher to inspect and confirm in Round 1.
+   - **Intent-first, never over-prescribe fields**: the intranet Researcher maintains a local warehouse knowledge base and often already knows the canonical table/column for a business concept. Specify **business intent, statistical anti-pitfalls, and target output table columns** cleanly rather than forcing guessed column meanings or rigid SQL joins; when cloud auditing catches data anomalies (right-censoring, unit truncation, missing joins), flag them explicitly so the Researcher double-checks against their KB.
 
 2. **Plan a 2–3 Round Deep Architecture (Before Dispatching)**
    - **Round 1 (Schema + Baseline Full-Scope Pack)**: Lock every unverified table/column, sentinel value, score coverage/monotonicity, and full-entity baseline tables (no Top-N truncation).

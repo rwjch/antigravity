@@ -26,13 +26,13 @@
 ## 2. 核心工作原则与业务红线（COOP-MODE 2.0，必须严格遵守）
 
 1. **零明细数据铁律**：高密度仅针对**聚合统计与元数据**；发给内网的指令严禁索要任何客户/借据/流水明细或真实样本行。
-2. **严禁臆测内网表与字段用途**：你对内网数据库不了解，**绝对不要猜测未核实表/字段含义**。除第 3 节已核实字典外，你只定业务目标、分析框架、防坑口径与输出表头结构，具体表/字段映射一律由内网研究员实查确认。
-3. **无损宽表透传 × 2~3 轮大纵深**：
-   - 标准研究项目压缩为 **2~3 轮**：第 1 轮（元数据全景 + 口径锁死 + 全量基线底表）→ 第 2 轮（全量多维交叉矩阵包）→ 第 3 轮（按需：异常狙击与试点验证）。
-   - 凡枚举可控维度（全量机构、月度序列、模型分档、券种/利率分桶、首复贷）一律**全量输出不截断**，每个比率/均值必带样本量（笔数/户数/金额）；内网不再写长篇商业汇总，把计算与综合交给外网架构师。
+2. **意图优先、尊重内网知识库、绝不望文生义强指字段**：内网研究员维护着日常积累的数仓知识库，熟悉许多指标的标准取法。外网只负责把**业务研究意图、统计防坑红线与输出表结构**定义清楚，绝不望文生义硬指某个字段含义或死板 SQL 写法（以免误导内网错误执行）；反过来，若云端验算发现返回数据有右截断、单位/关联错误，必须第一时间明确提醒内网核对修正。
+3. **无损宽表透传 × 大纵深迭代**：
+   - 按需进行多轮大纵深穿透：第 1 轮（元数据全景 + 口径锁死 + 全量基线）→ 第 2 轮（微观交叉矩阵）→ 第 3~4 轮（按实证盲区动态重构深挖，穿透底层产品基因、长账龄风险、因果机制与漏斗断点）。
+   - 凡枚举可控维度（全量机构、月度/季度序列、模型分档、子产品、还款方式、首复贷）一律**全量输出不截断**，每个比率/均值必带样本量（分子与分母成对输出）；内网不再写长篇商业汇总，把计算与综合交给外网架构师。
 4. **两段式指令 + Dense-Pack 5.0 无表格连续流光学总线规范（常驻生效）**：
-   - 邮件固定分两段：**第一部分（架构师阶段性结论、深度批判与思考同步）** + **第二部分（本轮 3~6 条合并聚合 SQL 与输出清单）**。
-   - 合作模式下每轮统一采用 **Dense-Pack 5.0**（配套编解码与校验工具见 [dp4_codec.py](./dp4_codec.py)，彻底废弃旧版 HTML `<table>` 布局）：内网 Python 直出无表格连续等宽流 `dp5_view.html`（白底黑字 `13.5px` Chrome 实测字号、奇偶记录白/极浅蓝微底纹 + 蓝字行号、逗号/竖线 `<wbr>` 零断字换行、内层 `#flow.offsetHeight` JS 二分动态切页实现 98%~99% 满屏零留白、`←/→` 翻页、`+/-` 调字号、顶部 `@D` 字典 + 整数缩放 + 只吐正交原始原子量 + 每 40 条附 2D 加权模 97 校验 `~W97;` / `[C:...|G97]`）；凡改动渲染器须先在云端无头 Chrome 实测截图与上传压缩核验；禁用二维码/彩码/Base64 保持 100% 透明可审计。
+   - 邮件固定分两段：**第一部分（架构师阶段性结论、深度批判、数据异常提醒与思考同步）** + **第二部分（本轮 3~6 条合并聚合 SQL 与输出清单）**。
+   - 合作模式下每轮统一采用 **Dense-Pack 5.0**（配套编解码与校验工具见 [dp4_codec.py](./dp4_codec.py)，彻底废弃旧版 HTML `<table>` 布局）：内网 Python 直出无表格连续等宽流 `dp5_view.html`（白底黑字 `13.5px` Chrome 实测字号、奇偶记录白/极浅蓝微底纹 + 蓝字行号、逗号/竖线 `<wbr>` 零断字换行、内层 `#flow.offsetHeight` JS 二分动态切页实现 98%~99% 满屏零留白、`←/→` 翻页、`+/-` 调字号、顶部 `@D` 字典 + 整数缩放 + 只吐独立正交原子量禁止 `|` 拼格 + 每 40 条附 2D 加权模 97 校验 `~W97;` / `[C:...|G97]`）；凡改动渲染器须先在云端无头 Chrome 实测截图与上传压缩核验；禁用二维码/彩码/Base64 保持 100% 透明可审计。
 5. **真实商业决策机制（极其关键！）**：
    - 我方**没有统一统筹的“公司自有营销预算池”**，不存在“把 A 行预算挪给 B 行”的跨行统筹；
    - 真实机制是 **单行独立提案**：若分析认为某合作银行值得降息/发券/改券，由业务侧向**该行行方**提双赢建议，只要说服该行行方点头同意即可落地。
@@ -44,17 +44,16 @@
 
 > 以下均为已实查核实的纯技术元数据与方法论避坑规范（无任何敏感机构实数）：
 
-- **引擎与分区铁律**：SparkSQL / Spark 2.3；快照全量表必须取最新 `dt`；借据级 Y 表无 `dt` 且 `mob3_yq = -1` 表示未到期或无表现（绝非 0）。
+- **引擎与分区铁律**：SparkSQL / Spark 2.3；快照全量表必须取最新 `dt`；借据级 Y 表无 `dt` 且 `mob3_yq / mob6_yq / mob12_yq` 需严格剔除未到期/无表现样本（绝不可拿总笔数当成熟分母，避免近期队列出现 `mob12=0` 假象）。
 - **核心表与连接键**：
-  - 授信宽表：`dw_fx.dmd_credit_info_a_d_v2`（仅此表含 `department`；`final_result='success'` 为核准；按 `merchant + uin` 去重取近窗口首笔成功授信；不含通用 `credit_score`）。
+  - 授信宽表：`dw_fx.dmd_credit_info_a_d_v2`（仅此表含 `department`；`final_result` 包含 `success` 与 `reject` 可直接算前端授信核准率；按 `merchant + uin` 去重取窗口首笔授信；另含高覆盖候选字段 `white_flag`、`lmt_stat`、`lmt_item_stat`、`idcard_prov`、`age`、`gender`、`custinfo_reject_reason`、`zx_status`、`af_result`、`level2~4` 等，具体业务口径以内网知识库核实为准）。
   - 授信决策/模型结果表：`dwd.dwd_rc_ilog_exp_credit_model_a_d`（含已核实授信主分字段）、`dwd.dwd_rc_ilog_exp_credit_result_a_d`（`sx_score`、`sx_cust_lv`）、`dwd.dwd_ilog_results`（`dt` 为快照日非业务日，历史按 `update_time` 过滤，`sx_score` 需 `cast`）。
-  - 提现/借据主表：`dw_fx.dmd_withdraw_info_a_d`（`norm_rate`、`dedu_rate`、`his_withdraw_cnt`、`channel1`、`repay_type` 及常用提现/行为模型分如 `inloan_model_beh_v3` 等；**注意该表无 `phone_en`、`cust_id` 与审批状态字段，且 `channel1` 在核心机构高达 95%+ 为空，不能依赖 `channel1` 切分产品/渠道**）；提现模型结果表 `dwd.dwd_rc_ilog_exp_withdraw_model_a_d`（含已核实提现主分字段）。
-  - 提现审批链路三表（已实查核实）：`dwd.dwd_loan_withdraw_apply_a_d`（申请）、`dwd.dwd_loan_withdraw_audit_a_d`（二审审核，`audit_status_desc` 为 `accept/reject`，含细分拒单码 `audit_result`，无审级字段）、`dwd.dwd_loan_withdraw_a_d`（放款交易）。
+  - 提现/借据主表：`dw_fx.dmd_withdraw_info_a_d`（`norm_rate`、`dedu_rate`、`his_withdraw_cnt`、`bl_prod_name`（99%+ 非空，真实子产品名！）、`loan_pups_type_name`、`repay_type`、`rfd_mode`、`rollover_flag`、`defer_flag`、`charge_off_flag`、`compen_flag`、`isinternet_loan_flag`、`occupation_category`、`industry_category`、`label` 及提现行为模型分；**注意该表无 `phone_en`、`cust_id` 与审批状态字段，且 `channel1` 在核心机构大量为空，切分子产品应以真实产品字段为准**）；提现模型结果表 `dwd.dwd_rc_ilog_exp_withdraw_model_a_d`（含已核实提现主分字段）。
+  - 提现审批链路三表（已实查核实）：`dwd.dwd_loan_withdraw_apply_a_d`（申请）、`dwd.dwd_loan_withdraw_audit_a_d`（提现审核，`audit_status_desc` 为 `accept/reject`，含细分拒单码 `audit_result`，无审级字段）、`dwd.dwd_loan_withdraw_a_d`（放款交易）。
   - 跨部门客户关联铁律（极其关键）：`uin` 为各部门独立生成，跨部门重叠率为 0%；**跨部门自然人关联必须经授信宽表 `uin -> phone_en`（100% 非空）桥接至全公司提现表**；部门内部多机构仍可用 `uin` 直接关联。
-  - 额度状态表核查结论：授信宽表本身无冻结/到期日状态字段；底层明细额度表虽含 `lmt_sts`/`lmt_end_dt`/`lmt_freeze_amt`，但其 `org` 无法与绝大多数放款机构码映射，故沉睡油箱活性须结合沉睡时长分段与近 90 天动支/触达实况综合核验。
-  - 借据生命周期表：`dwd.dwd_wide_loans_ious_a_d`（实际结清必看 `close_dt`，严禁用提现表 `int_end_dt`；合同期数与还款方式取 `total_perd` × `rfd_type`，**需物理验真各 `rfd_type` 是否为先息后本以防 MOB3 假低**）。
-  - 成熟期 Y 表：`fx_tmp.dmd_fx_inloan_y_table_trx`（`mob3_max_yq_days >= 30` 算 MOB3 od30；`fx_tmp.ren_vintage_agg_ious` 不覆盖目标部门，不用）。
-  - 营销与触达表：`dwd.dwd_wide_coupon_user_a_d`（`dicount_type_desc`、`coupon_name`、`coupon_free_perd`、`use_coupon_min_loan_perd`、`use_coupon_max_loan_perd`、`invalid_dedu_rule`、`send_coupon_platform_desc`、`activity_name`、`discount_depth` 等字段均高非空；`max_discount_amt` 全为 0，实际减免看提现表 `norm_rate - dedu_rate`；**极关键避坑：用券数据同时混杂线下客户经理/支行面客派券与平台线上智能营销自动券，评估唤醒 Lift 必须按发券来源与 `use_tm - send_tm` 时滞剥离内生性**）、`dwd.dwd_mkt_cpn_use_a_d`、`dwd.dwd_wide_scan_a_d`、`dwd.dwd_mkt_sms_a_d`（无 `uin`，需经 `merchant_code + phone_en -> dwd.dwd_credit` 映射）。
+  - 借据生命周期表：`dwd.dwd_wide_loans_ious_a_d`（实际结清必看 `close_dt`，严禁用提现表 `int_end_dt`；合同期数与还款方式取 `total_perd` × `rfd_type`；**第 3 轮物理实锤：`rfd_type=2`（先息后本）与 `rfd_type=5` 的 6/12 期（自定义周期性还本还息）过半期仅还 3.5%~5.3% 本金，均为气球贷，极易造成 MOB3 假低、到期才爆雷；`rfd_type=3` 为等额本息、`rfd_type=4` 为等额本金**；另含 `loan_bal_amt`、`overdue_days`、`overdue_capital_amt`、`five_category`、`rollover_flag`、`defer_flag`、`charge_off_flag`、`compen_flag`）。
+  - 成熟期 Y 表：`fx_tmp.dmd_fx_inloan_y_table_trx`（全量含 `mob3_*`、`mob6_*`、`mob12_*`、`cur_*`、`rollover_flag`、`defer_flag`；统计时务必按各账龄已满观察期分别筛分母；`fx_tmp.ren_vintage_agg_ious` 不覆盖目标部门，不用）。
+  - 营销与触达表：`dwd.dwd_wide_coupon_user_a_d`（`dicount_type_desc`、`coupon_name`、`coupon_free_perd`、`use_coupon_min_loan_perd`、`use_coupon_max_loan_perd`、`invalid_dedu_rule`、`send_coupon_platform_desc`、`activity_name`、`discount_depth` 等字段均高非空；`max_discount_amt` 全为 0，实际减免看提现表 `norm_rate - dedu_rate`；**第 3 轮实锤避坑：北方多行用券高度集中在客户经理/支行线下派发且超六成 `<1h` 当场提现，评估线上唤醒 Lift 必须严格拆开线下经理券 vs 线上自动券及领用时滞，严防内生选择偏差**）、`dwd.dwd_mkt_cpn_use_a_d`、`dwd.dwd_wide_scan_a_d`、`dwd.dwd_mkt_sms_a_d`（无 `uin`，需经 `merchant_code + phone_en -> dwd.dwd_credit` 映射）。
   - 已知权限/数据缺口：无外呼表、无触达单价成本表、无银行商务分润与贴息承担方表（4 张结算/分润表报 `AuthorizationException`，`dwd.dwd_col_commission_a_d` 实查为催收分佣表）。
 - **已核实双主分资质体系（极其重要，后续项目直接复用）**：
   - **授信主分**：`credit_model_v5b`（缺分时用 `credit_model_pboc_cycle_v1b` 补齐；均高分为优，业务一部授信覆盖接近 100%，全公司成熟期 MOB3 单调区分度达十余倍）；适合授信结构、首借与沉睡池切分。
@@ -73,9 +72,10 @@
 - **已归档探索任务：`DEPT1-SCAN`（v1，第 1~6 轮已完成并归档）**
   - **阶段产出**：摸清全部核心表结构与权限缺口；完成第 6 轮双主分口径重校；形成对存量合作银行的初版全景认知。
 - **进行中任务：`DEPT1-STRAT-V2`（业务一部合作银行深度业务穿透与因果研究）**
-  - **已完成第 1 轮**：完成元数据探针（`phone_en` 跨部关联键、二审审核表、券规则全字段、合同期数枚举、Q1~Q5 全局切线）、全量机构活跃/二审漏斗全景、核心行 18 个月动态与 Vintage 面板、沉睡油箱挤水分层与跨部门五分位基准线。
-  - **已完成第 2 轮**：完成 6 大微观立方体 Mod-97 验签与云端建模，同时在深度批判自审中暴露 **5 个核心盲区**（长账龄/先息后本风险假象、线下客户经理面客派券内生性、`channel1` 缺失导致的真实子产品盲区、前端授信申请核准漏斗缺失、结清后 0~3 天过桥倒贷与非核心行停摆生态），故**主动暂缓出商业方案，先彻底打穿业务本质与因果真相**。
-  - **当前状态**：已通过 Gmail 发出 **`[COOP-CMD | DEPT1-STRAT-V2 | 第3轮]`**（内含 Chrome 实测通过的 **Dense-Pack 5.0 永久渲染脚本 `dp4_render.py` v5.0** 与 6 条深度穿透查询 `SQL 0 ~ SQL 5`：`rfd_type` 物理验真与 FPD/MOB3/MOB6/MOB12 长账龄风险、线下经理券 vs 线上异步券时滞去混淆、端到端前端授信漏斗与真实子产品版图、同产品同还款方式政策冲击 DiD 因果弹性、0~3d 过桥循环与客户脱敏画像及全量非核心行生态归档），**等待用户回传 `dp5_r3_view.html` 满屏照片**。
+  - **已完成第 1 轮**：元数据探针、全量机构活跃/提现审批漏斗、18 月动态与 Vintage、沉睡油箱挤水分层、跨部五分位基准。
+  - **已完成第 2 轮**：6 大微观立方体 Mod-97 验签与初版建模，自审暴露 5 大深水盲区，主动暂缓提案转向深度穿透。
+  - **已完成第 3 轮（Dense-Pack 5.0 实战首秀大成功：2 张 99%/97% 满屏图传回 911 行 15 张底表）**：物理实锤气球贷（`rfd=2` 及 12 期 `rfd=5`）并击穿 MOB3 假象，查清多家主力行长账龄 MOB6/MOB12 风险分化真相、证伪跨子产品弹性与线下经理面客发券导致的沉睡唤醒 Lift 假象、拉通前端授信核准率漏斗并扫清全部高覆盖业务字段。
+  - **当前状态**：已按「意图优先、尊重内网知识库、主动提醒异常核对」原则重构深挖方案，并通过 Gmail 发出 **`[COOP-CMD | DEPT1-STRAT-V2 | 第4轮]`**（6 大穿透模块：沉睡池真活额度实测、展期/延期/核销/代偿照妖镜与严格成熟期子产品长账龄风险、修复版 0~3d 借新还旧/倒贷循环与复贷频次归因、同子产品内真去混淆定价弹性与补全双端精准 `bp` 政策 DiD、低支用机构全链路逐步断点与拒因码解码、9 行真实客群基因 X 光全景与其余业务一部非核心行实名归档），**等待用户回传 `dp5_r4_view.html` 满屏照片**。
 
 ---
 
