@@ -25,7 +25,8 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
    - Always present the research blueprint to the user for sign-off before sending Round 1 of a new mission.
 
 3. **Draft Two-Part Dense-Pack 5.0 Instruction (`[COOP-CMD]` or `[COOP-END]`)**
-   - **Part 1 (Architect Analysis Sync)**: Share verified conclusions, cloud calculations, corrections, and archival instructions so intranet local notes stay aligned.
+   - **Zero Fluff / Zero Operational Chatter**: NEVER include pleasantries (no greetings, praise, or "thank you / hard work") and NEVER comment on screen rendering appearance, viewport fill %, OCR readability, or operator photo-taking steps inside the email body. Focus 100% on core data findings, methodological corrections, and structured query instructions.
+   - **Part 1 (Architect Analysis Sync)**: Share verified conclusions, cloud calculations, corrections, and archival instructions concisely so intranet local notes stay aligned.
    - **Part 2 (New Instructions + Dense-Pack 5.0 Spec)**:
      - Keep to 3–6 consolidated read-only SQL tasks per round (encourage shared CTE/temp-table reuse).
      - Enforce **Dense-Pack 5.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen **table-free continuous monospace stream** (`dp5_view.html`, ZERO HTML `<table>` padding, `13.5px` Chrome-verified bold Consolas, alternating white/pale-blue spans, `<wbr>` comma/pipe wrapping so no integer splits mid-line, JS `#flow.offsetHeight` binary-search pagination hitting ~98–99% vertical fill, keyboard `Left/Right` & `+/-` font controls, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `~W97;` / `[C:...|G97]` per 40-row block). Whenever modifying the renderer script, verify the exact extracted payload in headless Chrome (`2752×1152` + `1900px` downscale) before emailing. Never use opaque QR/Base64/compressed encodings.
