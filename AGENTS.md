@@ -18,10 +18,13 @@
   - `python3 coop_mailer.py self-test`（Windows 用 `python`）
   - `node pm_bot.mjs test --offline`（本地有 `@wecom/cli` 时可跑 `node pm_bot.mjs test`）
 
-## 4. 新会话启动与跨会话共享记忆协议（所有新会话必读！）
+## 4. 新会话启动与跨会话双向共享记忆协议（所有会话必读！）
 - **第一步（读代码仓库规则）**：每次在云端或新会话接手本仓库任务时，先阅读 [HANDOFF.md](./HANDOFF.md) 获取工程规范、已核实技术元数据字典与工具运行方式。
-- **第二步（拉取私有 Google Drive 跨会话共享记忆）**：因为公开 GitHub 仓库严禁存放真实业务结论，本项目通过 `<project_resources>` 挂载了个人私有 Google Drive 共享记忆文件夹（`[drive/folder]`）。只要当前会话环境已挂载该 Drive 文件夹且 `gdrive` 插件已连接：
-  1. **启动秒恢复上下文**：开场第一时间运行 `gdrive readonly ls <挂载的文件夹ID>` 并下载阅读其中的 `00_PROJECT_MEMORY.md`，按当前探讨方向按需拉取 `reports/`（各轮深度报告）、`threads/`（各子课题独立文档）与 `models/`（已验签聚合建模脚本），严禁在未读取共享记忆前对项目背景做无根据猜测。
-  2. **多方向并行防覆盖**：不同研究方向/单行专项/汇报筹备应在 `threads/` 下各自维护独立文件（如 `threads/thread_<主题>.md`），避免并行会话互相覆写。
-  3. **产出必同步回写**：每完成一轮新数据验签、重要结论更新或专题分析，必须先拉取最新版 `00_PROJECT_MEMORY.md`，合并更新进度/结论与索引后用 `gdrive mutate update <FILE_ID> <local_file>` 原地写回（并把新报告/脚本同步上传至 `reports/`、`threads/` 或 `models/`）。
-  4. **严格隔离红线**：私有 Drive 文件夹仅限本人私有访问（严禁设为公开分享），且严禁把其中任何真实机构名、业务实数或 Drive 文件夹 ID 反向写回本 GitHub 公开仓库。
+- **第二步（私有 Google Drive 共享黑板——双向读写同步）**：各会话沙箱彼此隔离，无法直接读取彼此的原始聊天记录；公开 GitHub 仓库又严禁存放真实业务结论，因此本项目通过 `<project_resources>` 挂载的个人私有 Google Drive 文件夹（`[drive/folder]`）作为**全会话唯一共享黑板**。只要环境已挂载该 Drive 文件夹且 `gdrive` 插件已连接，所有会话（包括已打开很久的旧会话）必须严格遵守以下双向协议：
+  1. **拉取侧（启动必读 + 关键动作前检查更新）**：
+     - 新会话首轮必须立即 `gdrive readonly ls <挂载的文件夹ID>` 并下载阅读 `00_PROJECT_MEMORY.md`，按当前方向按需读取 `reports/`、`threads/`、`models/`；
+     - **已打开的会话**在每次准备**制定新一轮研究方案、发 `[COOP-CMD]` 指令、出单行提案，或用户提及“其他会话/刚聊了/同步一下”**时，须先检查 Drive 文件夹及 `threads/` 的最新修改时间（`gdrive readonly ls`），若发现其他会话写入了更新，先下载对齐再继续。
+  2. **写回侧（不仅大报告，关键内幕/决策/思路也要同步）**：
+     - 触发条件：① 完成新一轮数据验签或专题报告；② 用户透露了重要新业务内幕（如领导反馈、行方真实态度、新约束条件）；③ 讨论拍板了新的破局方向或策略假设；④ 用户明确发出 **“同步记忆”** 指令。
+     - 写回方式：各子方向/单行专项/闲聊纪要写入 `threads/` 下对应独立文件（`threads/thread_<主题>.md`）避免并行覆写；随后拉取最新版 `00_PROJECT_MEMORY.md`，在其「近期跨会话动态」与底部索引中合并更新摘要，用 `gdrive mutate update <FILE_ID> <local_file>` 原地写回。
+  3. **严格隔离红线**：私有 Drive 文件夹仅限本人私有访问（严禁设为公开分享），且严禁把其中任何真实机构名、业务实数或 Drive 文件夹 ID 反向写回本 GitHub 公开仓库。
