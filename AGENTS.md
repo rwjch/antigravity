@@ -18,5 +18,10 @@
   - `python3 coop_mailer.py self-test`（Windows 用 `python`）
   - `node pm_bot.mjs test --offline`（本地有 `@wecom/cli` 时可跑 `node pm_bot.mjs test`）
 
-## 4. 新会话启动指引
-- 每次在云端或新会话接手本仓库任务时，先阅读 [HANDOFF.md](./HANDOFF.md) 获取当前任务进度、已核实内网表字典与待办清单。
+## 4. 新会话启动与跨会话共享记忆协议（所有新会话必读！）
+- **第一步（读代码仓库规则）**：每次在云端或新会话接手本仓库任务时，先阅读 [HANDOFF.md](./HANDOFF.md) 获取工程规范、已核实技术元数据字典与工具运行方式。
+- **第二步（拉取私有 Google Drive 跨会话共享记忆）**：因为公开 GitHub 仓库严禁存放真实业务结论，本项目通过 `<project_resources>` 挂载了个人私有 Google Drive 共享记忆文件夹（`[drive/folder]`）。只要当前会话环境已挂载该 Drive 文件夹且 `gdrive` 插件已连接：
+  1. **启动秒恢复上下文**：开场第一时间运行 `gdrive readonly ls <挂载的文件夹ID>` 并下载阅读其中的 `00_PROJECT_MEMORY.md`，按当前探讨方向按需拉取 `reports/`（各轮深度报告）、`threads/`（各子课题独立文档）与 `models/`（已验签聚合建模脚本），严禁在未读取共享记忆前对项目背景做无根据猜测。
+  2. **多方向并行防覆盖**：不同研究方向/单行专项/汇报筹备应在 `threads/` 下各自维护独立文件（如 `threads/thread_<主题>.md`），避免并行会话互相覆写。
+  3. **产出必同步回写**：每完成一轮新数据验签、重要结论更新或专题分析，必须先拉取最新版 `00_PROJECT_MEMORY.md`，合并更新进度/结论与索引后用 `gdrive mutate update <FILE_ID> <local_file>` 原地写回（并把新报告/脚本同步上传至 `reports/`、`threads/` 或 `models/`）。
+  4. **严格隔离红线**：私有 Drive 文件夹仅限本人私有访问（严禁设为公开分享），且严禁把其中任何真实机构名、业务实数或 Drive 文件夹 ID 反向写回本 GitHub 公开仓库。
