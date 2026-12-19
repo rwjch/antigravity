@@ -90,6 +90,6 @@
 | `coop_mailer.py` 跨平台发邮件 | ✅ Windows DPAPI 自动读取（SMTP_SSL） | ✅ 默认自动调用已连接的 **Gmail 插件**（HTTPS REST API，不走 465 端口），云端仅需保留收件人环境变量 `COOP_MAIL_TO` 或 `COOP_SMTP_TO`（其余 `COOP_SMTP_*` 非必需）；亦支持 `--draft` 草稿与 `--transport smtp` 备用 |
 | `pm_bot.mjs test --offline` / `coop_mailer.py self-test` | ✅ 零依赖直接运行 | ✅ 零依赖直接运行（已配 `setup.sh`） |
 | `wecom_files.py`（读本机企微文件缓存） | ✅ 仅本机可用 | ❌ 云端无本机企微目录，不迁移 |
-| 跨会话业务共享记忆（私有 Google Drive） | ✅ 网页/客户端随时只读查看 | ✅ 通过项目 `<project_resources>` 自动挂载私有 Drive 文件夹；新会话启动按 `AGENTS.md` 自动拉取 `00_PROJECT_MEMORY.md` 并分目录同步 `reports/`、`threads/`、`models/`（与公开 GitHub 仓库严格物理隔离） |
+| 跨会话业务共享记忆（私有 Google Drive） | ✅ 网页/客户端随时只读查看 | ✅ 通过项目 `<project_resources>` 自动挂载私有 Drive 文件夹；所有会话按 `AGENTS.md` 第 4 节自动静默双向同步（启动及新话题自动拉取、产生实质业务增量自动分文件写回 `threads/` 并合并更新 `00_PROJECT_MEMORY.md`，免手动口令；与公开 GitHub 仓库严格物理隔离） |
 | 本地涉密终稿报告与 `.env.local` / `.dpapi` | ✅ 留存本机做冷备份 | ❌ 已通过 `.gitignore` 严禁上云；绝不提交至 GitHub |
 
