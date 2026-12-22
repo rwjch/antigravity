@@ -27,6 +27,7 @@ import ctypes
 import email.utils
 import json
 import os
+import re
 import shutil
 import smtplib
 import ssl
@@ -40,6 +41,7 @@ IS_WINDOWS = sys.platform == "win32"
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / ".coop_mail_config.json"
 SECRET_PATH = BASE_DIR / ".coop_mail_secret.dpapi"
+GUARD_RULES_FILENAME = ".coop_guard_rules.json"
 
 DEFAULT_SMTP_HOST = "smtp.qq.com"
 DEFAULT_SMTP_PORT = 465
@@ -630,8 +632,172 @@ def dispatch_email(
     return res
 
 
-def cmd_send(args: argparse.Namespace) -> int:
-    cfg = load_config()
+BUILTIN_PROSE_RULES: list[dict] = [
+    {
+        "id": "BUILTIN_NO_PLEASANTRIES",
+        "pattern": r"(辛苦了|非常感谢|干得漂亮|质量极高|值得表扬|你好[，,！!])",
+        "scope": "prose",
+        "severity": "block",
+        "message": "邮件正文禁止寒暄客套用语，请直陈核心结论与指令",
+    },
+    {
+        "id": "BUILTIN_NO_PHYSICAL_OPS",
+        "pattern": r"(拍照回传|屏幕填充率|视觉观感|拍给我看|供操作员拍照)",
+        "scope": "prose",
+        "severity": "block",
+        "message": "邮件正文禁止提及拍照、屏幕展示效果或填充率等跨网物理操作细节",
+    },
+]
+
+
+def split_prose_and_code(body: str) -> tuple[str, str]:
+    """Split markdown email body into prose text and fenced code blocks."""
+    code_chunks: list[str] = []
+
+    def _capture(match: re.Match) -> str:
+        code_chunks.append(match.group(1) or "")
+        return "\n"
+
+    prose = re.sub(r"```[a-zA-Z0-9_+-]*\n(.*?)```", _capture, body, flags=re.S)
+    return prose, "\n\n".join(code_chunks)
+
+
+def find_guard_rules(rules_path: str | None = None) -> Path | None:
+    """Locate private external guard rules JSON (never committed to public Git)."""
+    candidates: list[Path] = []
+    if rules_path:
+        candidates.append(Path(rules_path))
+    env_p = (os.environ.get("COOP_GUARD_RULES") or "").strip()
+    if env_p:
+        candidates.append(Path(env_p))
+    candidates.extend(
+        [
+            Path.cwd() / GUARD_RULES_FILENAME,
+            BASE_DIR / GUARD_RULES_FILENAME,
+            Path.home() / GUARD_RULES_FILENAME,
+        ]
+    )
+    for p in candidates:
+        if p.is_file():
+            return p.resolve()
+    return None
+
+
+def _pick_scope_text(scope: str, full_text: str, prose: str, code: str) -> str:
+    if scope == "code":
+        return code
+    if scope == "prose":
+        return prose
+    return full_text
+
+
+def run_preflight_guard(
+    subject: str,
+    body: str,
+    *,
+    rules_path: str | None = None,
+    rules_data: dict | None = None,
+) -> dict:
+    """Run deterministic static pre-flight checks on an outgoing COOP email."""
+    prose, code = split_prose_and_code(body)
+    full_text = f"{subject}\n{body}"
+    has_code = bool(code.strip())
+
+    loaded_path: str | None = None
+    cfg: dict = {}
+    if rules_data is not None:
+        cfg = rules_data
+        loaded_path = "<inline>"
+    else:
+        rp = find_guard_rules(rules_path)
+        if rp is not None:
+            cfg = json.loads(rp.read_text(encoding="utf-8"))
+            loaded_path = str(rp)
+
+    blocks: list[dict] = []
+    warnings: list[dict] = []
+
+    def _record(severity: str, rule_id: str, message: str, match_excerpt: str | None = None) -> None:
+        item = {"id": rule_id, "severity": severity, "message": message}
+        if match_excerpt:
+            item["match"] = match_excerpt[:120]
+        if severity == "block":
+            blocks.append(item)
+        else:
+            warnings.append(item)
+
+    # 1. Built-in prose rules + external forbidden patterns
+    all_forbidden = list(BUILTIN_PROSE_RULES) + list(cfg.get("forbidden_patterns") or [])
+    for rule in all_forbidden:
+        scope = rule.get("scope", "all")
+        target = _pick_scope_text(scope, full_text, prose, code)
+        if not target:
+            continue
+        flags = re.I if rule.get("ignore_case", False) else 0
+        m = re.search(rule["pattern"], target, flags)
+        if m:
+            _record(
+                rule.get("severity", "block"),
+                rule.get("id", "FORBIDDEN"),
+                rule.get("message", "Matched forbidden pattern"),
+                m.group(0),
+            )
+
+    # 2. Structural co-occurrence blocks (e.g. historical cohort + truncated partition)
+    for rule in cfg.get("cooccurrence_blocks") or []:
+        scope = rule.get("scope", "code")
+        target = _pick_scope_text(scope, full_text, prose, code)
+        if not target:
+            continue
+        flags = re.I if rule.get("ignore_case", True) else 0
+        m1 = re.search(rule["if_pattern"], target, flags)
+        m2 = re.search(rule["and_pattern"], target, flags)
+        if m1 and m2:
+            _record(
+                rule.get("severity", "block"),
+                rule.get("id", "COOCCUR"),
+                rule.get("message", "Matched incompatible co-occurring patterns"),
+                f"{m1.group(0)}  <+>  {m2.group(0)}",
+            )
+
+    # 3. Required patterns (only enforced when condition matches)
+    for rule in cfg.get("required_patterns") or []:
+        if rule.get("if_code_present") and not has_code:
+            continue
+        when_pat = rule.get("when_pattern")
+        scope = rule.get("scope", "code")
+        target = _pick_scope_text(scope, full_text, prose, code)
+        flags = re.I if rule.get("ignore_case", True) else 0
+        if when_pat and not re.search(when_pat, target, flags):
+            continue
+        if not re.search(rule["pattern"], target, flags):
+            _record(
+                rule.get("severity", "warn"),
+                rule.get("id", "REQUIRED"),
+                rule.get("message", "Missing required pattern"),
+            )
+
+    if has_code and loaded_path is None:
+        warnings.append(
+            {
+                "id": "GUARD_NO_EXTERNAL_RULES",
+                "severity": "warn",
+                "message": f"邮件含代码块但未加载外部私有门禁配置 {GUARD_RULES_FILENAME}（建议从私有共享库同步）",
+            }
+        )
+
+    return {
+        "ok": len(blocks) == 0,
+        "rules_source": loaded_path,
+        "has_code": has_code,
+        "block_count": len(blocks),
+        "warning_count": len(warnings),
+        "blocks": blocks,
+        "warnings": warnings,
+    }
+
+
+def _read_body_arg(args: argparse.Namespace) -> tuple[str, str | None]:
     body_file: str | None = None
     if args.body_file:
         body_file = args.body_file
@@ -642,6 +808,37 @@ def cmd_send(args: argparse.Namespace) -> int:
         body = args.body
     else:
         raise ValueError("必须提供 --body 或 --body-file")
+    return body, body_file
+
+
+def cmd_lint(args: argparse.Namespace) -> int:
+    body, _ = _read_body_arg(args)
+    report = run_preflight_guard(args.subject or "", body, rules_path=args.guard_rules)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ok"] else 1
+
+
+def cmd_send(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    body, body_file = _read_body_arg(args)
+
+    guard = run_preflight_guard(args.subject, body, rules_path=args.guard_rules)
+    override_reason = (args.override_reason or "").strip()
+    if not guard["ok"] and not override_reason:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "blocked_by_guard": True,
+                    "error": "发信前程序级质量门禁拦截（修正后重跑；如经用户明确授权放行，须传入 --override-reason）",
+                    "guard": guard,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
+        return 1
 
     res = dispatch_email(
         cfg,
@@ -655,6 +852,14 @@ def cmd_send(args: argparse.Namespace) -> int:
         as_html=args.html,
         create_draft=args.draft,
     )
+    res["guard"] = {
+        "ok": guard["ok"],
+        "rules_source": guard["rules_source"],
+        "warning_count": guard["warning_count"],
+        "warnings": guard["warnings"],
+        "overridden": bool(not guard["ok"] and override_reason),
+        "override_reason": override_reason if (not guard["ok"] and override_reason) else None,
+    }
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res["ok"] else 1
 
@@ -671,7 +876,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         "2. 确认已收到本邮件并已进入 COOP-MODE。\n\n"
         "[本轮汇报清单]\n"
         "1. 确认收到 PING-001 指令与当前合作模式状态。\n"
-        "2. 确认内网侧工作目录/运行环境是否就绪（仅元信息，严禁任何明细数据）。\n"
+        "2. 确认内网侧工作目录/运行环境是否就绪（仅元信息）。\n"
     )
     res = dispatch_email(
         cfg,
@@ -710,6 +915,47 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
     )
     assert t_explicit_smtp == ("smtp", "explicit"), f"expected explicit smtp, got {t_explicit_smtp}"
 
+    # Pre-flight quality gate unit tests
+    sample_rules = {
+        "forbidden_patterns": [
+            {"id": "BAD_COL", "pattern": r"\blegacy_wrong_col\b", "scope": "code", "severity": "block", "message": "bad col"},
+        ],
+        "cooccurrence_blocks": [
+            {
+                "id": "WINDOW_MISMATCH",
+                "if_pattern": r"cohort_2025",
+                "and_pattern": r"dt\s*>=\s*'2026-01-01'",
+                "scope": "code",
+                "severity": "block",
+                "message": "window mismatch",
+            }
+        ],
+    }
+    # Prose mentioning legacy_wrong_col should NOT block when scope=code; code using it MUST block
+    g_clean = run_preflight_guard(
+        "[COOP-CMD]",
+        "已替换旧字段 legacy_wrong_col。\n```sql\nSELECT new_col FROM tbl WHERE dt >= '2025-01-01'\n```\n",
+        rules_data=sample_rules,
+    )
+    assert g_clean["ok"] is True, f"expected clean pass, got {g_clean}"
+
+    g_bad_col = run_preflight_guard(
+        "[COOP-CMD]",
+        "正文\n```sql\nSELECT legacy_wrong_col FROM tbl\n```\n",
+        rules_data=sample_rules,
+    )
+    assert not g_bad_col["ok"] and g_bad_col["blocks"][0]["id"] == "BAD_COL", f"expected BAD_COL block, got {g_bad_col}"
+
+    g_mismatch = run_preflight_guard(
+        "[COOP-CMD]",
+        "正文\n```sql\n-- cohort_2025\nSELECT * FROM feat WHERE dt >= '2026-01-01'\n```\n",
+        rules_data=sample_rules,
+    )
+    assert not g_mismatch["ok"] and g_mismatch["blocks"][0]["id"] == "WINDOW_MISMATCH", f"expected WINDOW_MISMATCH, got {g_mismatch}"
+
+    g_chatter = run_preflight_guard("[COOP-CMD]", "辛苦了，请拍照回传。", rules_data={})
+    assert not g_chatter["ok"] and g_chatter["block_count"] == 2, f"expected builtin prose blocks, got {g_chatter}"
+
     if IS_WINDOWS:
         sample = b"dpapi-roundtrip-check-12345"
         enc = dpapi_encrypt(sample)
@@ -733,6 +979,8 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
                 "gmail_cli_available": bool(gmail_auth.get("available")),
                 "gmail_authenticated": bool(gmail_auth.get("authenticated")),
                 "to_configured": bool((cfg.get("to") or "").strip()),
+                "guard_engine": "ok",
+                "external_guard_rules": str(find_guard_rules()) if find_guard_rules() else None,
             },
             ensure_ascii=False,
         )
@@ -762,7 +1010,14 @@ def main() -> int:
     p_login.add_argument("--transport", choices=VALID_TRANSPORTS)
     p_login.set_defaults(func=cmd_login_check)
 
-    p_send = sub.add_parser("send", help="发送邮件（或创建 Gmail 草稿）")
+    p_lint = sub.add_parser("lint", help="发信前程序级质量门禁检查（不发信）")
+    p_lint.add_argument("--subject", default="[COOP-CMD]")
+    p_lint.add_argument("--body")
+    p_lint.add_argument("--body-file")
+    p_lint.add_argument("--guard-rules", help="可选：外部私有门禁规则 JSON 路径")
+    p_lint.set_defaults(func=cmd_lint)
+
+    p_send = sub.add_parser("send", help="发送邮件（或创建 Gmail 草稿；默认过发信前质量门禁）")
     p_send.add_argument("--subject", required=True)
     p_send.add_argument("--body")
     p_send.add_argument("--body-file")
@@ -772,6 +1027,8 @@ def main() -> int:
     p_send.add_argument("--md", action="store_true", help="Gmail 模式将正文按 Markdown 渲染")
     p_send.add_argument("--html", action="store_true", help="Gmail 模式将正文按 HTML 渲染")
     p_send.add_argument("--draft", action="store_true", help="仅在 Gmail 创建草稿而不直接发送")
+    p_send.add_argument("--guard-rules", help="可选：外部私有门禁规则 JSON 路径")
+    p_send.add_argument("--override-reason", help="仅限用户明确批准特例放行时填写审计原因")
     p_send.set_defaults(func=cmd_send)
 
     p_test = sub.add_parser("test", help="发送一封 [COOP-CMD] 连通性测试邮件")

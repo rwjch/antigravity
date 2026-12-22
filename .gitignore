@@ -8,6 +8,7 @@ pm_boards.json
 *.tmp.json
 .coop_mail_config.json
 .coop_mail_secret.dpapi
+.coop_guard_rules.json
 *.dpapi
 *.sqlite
 *.sqlite-*
