@@ -649,6 +649,54 @@ BUILTIN_PROSE_RULES: list[dict] = [
     },
 ]
 
+# Built-in Fail-Fast engineering gates for distributed Spark/Python cross-network scripts (zero business secrets)
+BUILTIN_CODE_RULES: list[dict] = [
+    {
+        "id": "BUILTIN_NO_MULTIPART_PARQUET_EXPORT",
+        "pattern": r"(?m)^(?:(?!ALLOW_MULTIPART).)*(?:\.coalesce\(\s*(?:[2-9]|[1-9]\d+)\s*\)\.write\b|\bcoalesced\s*=\s*(?:[2-9]|[1-9]\d+)\b)",
+        "scope": "code",
+        "severity": "block",
+        "message": "禁止多片 Parquet 导出（coalesce(N>=2) 易致跨介质拉取静默丢片）；<50万行结果表须用 coalesce(1) 单文件落盘（确需分片须同行显式标注 # ALLOW_MULTIPART）",
+    },
+    {
+        "id": "BUILTIN_NO_SILENT_ZERO_MONEY_COL",
+        "pattern": r"\b(?:rp_int|rp_prin|rp_dint|rp_aint|int_paid|prin_paid|dedu_amt|ious_amt|loan_bal)\s*=\s*pick_col\([^)\n]*[\"']0(?:\.0)?[\"']",
+        "scope": "code",
+        "severity": "block",
+        "message": "禁止关键金额/本金/利息列在 pick_col 中静默回退 '0.0'；须改用 must_pick_col 找不到直接抛错并打印候选列名",
+    },
+]
+
+BUILTIN_REQUIRED_RULES: list[dict] = [
+    {
+        "id": "BUILTIN_REQUIRE_MANIFEST_ON_PARQUET",
+        "if_code_present": True,
+        "when_pattern": r"write(?:\.mode\([^)]*\))?\.parquet",
+        "pattern": r"(?:_manifest|write_manifest|read_pq_verified|manifest_rows)",
+        "scope": "code",
+        "severity": "block",
+        "message": "含 write.parquet 的双模脚本必须写出集群 _manifest（行数/总金额）并在本地加载前强制行额守恒 assert，杜绝跨介质静默丢数",
+    },
+    {
+        "id": "BUILTIN_REQUIRE_PATCH_DIFF",
+        "if_code_present": True,
+        "when_pattern": r"(?:--mode\s+cluster|spark-submit|write(?:\.mode\([^)]*\))?\.parquet)",
+        "pattern": r"SCRIPT_PATCH_DIFF",
+        "scope": "all",
+        "severity": "block",
+        "message": "含下沉集群脚本的指令必须强制要求内网在 [@N] 输出 SCRIPT_PATCH_DIFF（明示本地改动行/字段或 NONE），杜绝静默改代码",
+    },
+    {
+        "id": "BUILTIN_REQUIRE_NONZERO_OR_JOIN_GUARD",
+        "if_code_present": True,
+        "when_pattern": r"write(?:\.mode\([^)]*\))?\.parquet",
+        "pattern": r"(?:audit_columns|nonzero|int_paid\s*>\s*0|JOIN_CONSERV|fanout|assert\s+)",
+        "scope": "code",
+        "severity": "warn",
+        "message": "建议在集群/本地脚本中加入关键财务列非零率检查与 LEFT JOIN 零扇出守恒断言",
+    },
+]
+
 
 def split_prose_and_code(body: str) -> tuple[str, str]:
     """Split markdown email body into prose text and fenced code blocks."""
@@ -726,8 +774,8 @@ def run_preflight_guard(
         else:
             warnings.append(item)
 
-    # 1. Built-in prose rules + external forbidden patterns
-    all_forbidden = list(BUILTIN_PROSE_RULES) + list(cfg.get("forbidden_patterns") or [])
+    # 1. Built-in prose + Fail-Fast code rules + external forbidden patterns
+    all_forbidden = list(BUILTIN_PROSE_RULES) + list(BUILTIN_CODE_RULES) + list(cfg.get("forbidden_patterns") or [])
     for rule in all_forbidden:
         scope = rule.get("scope", "all")
         target = _pick_scope_text(scope, full_text, prose, code)
@@ -760,8 +808,9 @@ def run_preflight_guard(
                 f"{m1.group(0)}  <+>  {m2.group(0)}",
             )
 
-    # 3. Required patterns (only enforced when condition matches)
-    for rule in cfg.get("required_patterns") or []:
+    # 3. Required patterns (built-in engineering contracts + external rules)
+    all_required = list(BUILTIN_REQUIRED_RULES) + list(cfg.get("required_patterns") or [])
+    for rule in all_required:
         if rule.get("if_code_present") and not has_code:
             continue
         when_pat = rule.get("when_pattern")
@@ -955,6 +1004,33 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
 
     g_chatter = run_preflight_guard("[COOP-CMD]", "辛苦了，请拍照回传。", rules_data={})
     assert not g_chatter["ok"] and g_chatter["block_count"] == 2, f"expected builtin prose blocks, got {g_chatter}"
+
+    # Fail-Fast cross-network engineering gate unit tests
+    g_bad_eng = run_preflight_guard(
+        "[COOP-CMD]",
+        "```python\nrp_int = pick_col(rp_c, ['int_amt'], '0.0', 'r')\ndf.coalesce(4).write.mode('overwrite').parquet(out)\n```\n",
+        rules_data={},
+    )
+    bad_ids = {b["id"] for b in g_bad_eng["blocks"]}
+    assert {
+        "BUILTIN_NO_MULTIPART_PARQUET_EXPORT",
+        "BUILTIN_NO_SILENT_ZERO_MONEY_COL",
+        "BUILTIN_REQUIRE_MANIFEST_ON_PARQUET",
+        "BUILTIN_REQUIRE_PATCH_DIFF",
+    }.issubset(bad_ids), f"expected all 4 Fail-Fast blocks, got {g_bad_eng}"
+
+    g_good_eng = run_preflight_guard(
+        "[COOP-CMD]",
+        "若修改脚本须在 [@N] 输出 SCRIPT_PATCH_DIFF。\n"
+        "```python\n"
+        "rp_int = must_pick_col(rp_c, ['int_coll_accrued_amtt'], 'r')\n"
+        "write_manifest_spark(df, 'loans', out_hdfs, amt_col='ious_amt')\n"
+        "df.coalesce(1).write.mode('overwrite').parquet(out)\n"
+        "assert int_paid > 0\n"
+        "```\n",
+        rules_data={},
+    )
+    assert g_good_eng["ok"] is True and g_good_eng["warning_count"] == 0, f"expected clean Fail-Fast pass, got {g_good_eng}"
 
     if IS_WINDOWS:
         sample = b"dpapi-roundtrip-check-12345"
