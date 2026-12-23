@@ -25,13 +25,14 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
    - Always present the research blueprint to the user for sign-off before sending Round 1 of a new mission.
 
 3. **Draft Two-Part Dense-Pack 5.0 Instruction (`[COOP-CMD]` or `[COOP-END]`)**
+   - **COOP-MODE 3.0 Multi-Channel Routing Envelope**: Always include an explicit `CH:<CHANNEL_ID>` tag in the subject (`[COOP-CMD | CH:<CHANNEL_ID> | <TASK_ID> | R<N>] ...` or `[COOP-END | CH:<CHANNEL_ID> | <TASK_ID>]`) and a 4-line `@COOP_ROUTE` header (`channel`, `workspace_hint`, `session_mode`, `write_scope`) at the top of the body so intranet per-channel locks and dispatch queues route cleanly without blocking sibling channels (legacy emails without `CH:` default to `CH:DW-MAIN`; only `CH:TOOL-DSH` may write to global `~/.dsh/` config/skills).
    - **Zero Fluff / Zero Operational Chatter**: NEVER include pleasantries (no greetings, praise, or "thank you / hard work") and NEVER comment on screen rendering appearance, viewport fill %, OCR readability, or operator photo-taking steps inside the email body. Focus 100% on core data findings, methodological corrections, and structured query instructions.
    - **Part 1 (Architect Analysis Sync)**: Share verified conclusions, cloud calculations, corrections, and archival instructions concisely so intranet local notes stay aligned.
    - **Part 2 (New Instructions + Dense-Pack 5.0 Spec)**:
-     - Keep to 3–6 consolidated read-only SQL tasks per round (encourage shared CTE/temp-table reuse).
-     - Enforce **Dense-Pack 5.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen **table-free continuous monospace stream** (`dp5_view.html`, ZERO HTML `<table>` padding, `13.5px` Chrome-verified bold Consolas, alternating white/pale-blue spans, `<wbr>` comma/pipe wrapping so no integer splits mid-line, JS `#flow.offsetHeight` binary-search pagination hitting ~98–99% vertical fill, keyboard `Left/Right` & `+/-` font controls, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `~W97;` / `[C:...|G97]` per 40-row block). Whenever modifying the renderer script, verify the exact extracted payload in headless Chrome (`2752×1152` + `1900px` downscale) before emailing. Never use opaque QR/Base64/compressed encodings.
+     - Keep to 3–6 consolidated read-only SQL tasks per round (encourage shared CTE/temp-table reuse, prefixing temp tables and output filenames with `<CH>` so concurrent channels never collide).
+     - Enforce **Dense-Pack 5.0** (see [dp4_codec.py](../../../dp4_codec.py)): intranet Python renders a standalone full-screen **table-free continuous monospace stream** (`dp5_<CH>_<task>_r<n>_view.html`, ZERO HTML `<table>` padding, `13.5px` Chrome-verified bold Consolas, alternating white/pale-blue spans, `<wbr>` comma/pipe wrapping so no integer splits mid-line, JS `#flow.offsetHeight` binary-search pagination hitting ~98–99% vertical fill, keyboard `Left/Right` & `+/-` font controls, `@D` ASCII dictionary + `@U` integer scaling + orthogonal raw measures only + 2D weighted mod-97 FEC `~W97;` / `[C:...|G97]` per 40-row block). Whenever modifying the renderer script, verify the exact extracted payload in headless Chrome (`2752×1152` + `1900px` downscale) before emailing. Never use opaque QR/Base64/compressed encodings.
      - Reiterate the **Zero-Detail-Row Red Line** (strictly human-auditable metadata + aggregates only).
-     - Prepend `[开启合作模式]` when starting a new mission ID or reopening after `[COOP-END]`.
+     - Prepend `[开启合作模式]` when starting a new mission ID or reopening a channel after `[COOP-END]`.
 
 4. **Dispatch Email Safely**
    - Check mailer status first:
@@ -39,7 +40,7 @@ Run high-bandwidth, zero-leakage, 2–3 round deep analytical engagements where 
      - Local Windows (SMTP_SSL fallback): `python coop_mailer.py status`.
    - Write the UTF-8 email body to a temporary file outside git (e.g., `/tmp/coop_cmd.txt`) and send after user approval:
      ```bash
-     python3 coop_mailer.py send --subject "[COOP-CMD | TASK-ID | 第N轮] 简明主题" --body-file /tmp/coop_cmd.txt
+     python3 coop_mailer.py send --subject "[COOP-CMD | CH:<CHANNEL_ID> | <TASK_ID> | R<N>] 简明主题" --body-file /tmp/coop_cmd.txt
      ```
    - **Draft / Fallback Modes**: Pass `--draft` in Gmail mode to create a Gmail draft without immediate delivery, or `--transport smtp` to force SMTP_SSL.
 
