@@ -650,20 +650,29 @@ BUILTIN_PROSE_RULES: list[dict] = [
 ]
 
 # Built-in Fail-Fast engineering gates for distributed Spark/Python cross-network scripts (zero business secrets)
+_PARQUET_WRITE_RE = r"write(?:\.[a-zA-Z_]+\([^)]*\))*(?:\.parquet\b|\.format\(\s*['\"]parquet['\"]\s*\))"
+
 BUILTIN_CODE_RULES: list[dict] = [
     {
         "id": "BUILTIN_NO_MULTIPART_PARQUET_EXPORT",
-        "pattern": r"(?m)^(?:(?!ALLOW_MULTIPART).)*(?:\.coalesce\(\s*(?:[2-9]|[1-9]\d+)\s*\)\.write\b|\bcoalesced\s*=\s*(?:[2-9]|[1-9]\d+)\b)",
+        "pattern": r"(?m)^(?!.*ALLOW_MULTIPART).*?(?:\.(?:coalesce|repartition)\(\s*(?:[2-9]|[1-9]\d+)\s*\)|\bcoalesced\s*=\s*(?:[2-9]|[1-9]\d+)\b)",
         "scope": "code",
         "severity": "block",
-        "message": "禁止多片 Parquet 导出（coalesce(N>=2) 易致跨介质拉取静默丢片）；<50万行结果表须用 coalesce(1) 单文件落盘（确需分片须同行显式标注 # ALLOW_MULTIPART）",
+        "message": "禁止多片 Parquet 导出（coalesce/repartition(N>=2) 易致跨介质拉取静默丢片）；<50万行结果表须用 coalesce(1) 单文件落盘（确需分片须同行显式标注 # ALLOW_MULTIPART）",
+    },
+    {
+        "id": "BUILTIN_NO_BARE_PARQUET_WRITE",
+        "pattern": r"(?m)^(?!.*(?:coalesce\(\s*1\s*\)|coalesce\(\s*coalesced\s*\)|ALLOW_MULTIPART|to_parquet)).*?\.write(?:\.[a-zA-Z_]+\([^)]*\))*(?:\.parquet\b|\.format\(\s*['\"]parquet['\"]\s*\))",
+        "scope": "code",
+        "severity": "block",
+        "message": "禁止裸调 df.write.parquet(...)（Spark 默认吐 200 片极易导致跨介质漏片）；须显式 df.coalesce(1).write...parquet(...) 或同行标注 # ALLOW_MULTIPART",
     },
     {
         "id": "BUILTIN_NO_SILENT_ZERO_MONEY_COL",
-        "pattern": r"\b(?:rp_int|rp_prin|rp_dint|rp_aint|int_paid|prin_paid|dedu_amt|ious_amt|loan_bal)\s*=\s*pick_col\([^)\n]*[\"']0(?:\.0)?[\"']",
+        "pattern": r"\b\w*(?:int|prin|amt|bal|lmt|dedu|ret)\s*=\s*pick_col\([^)]*(?:[\"']0(?:\.0)?[\"']|,\s*0(?:\.0)?\s*[,)])",
         "scope": "code",
         "severity": "block",
-        "message": "禁止关键金额/本金/利息列在 pick_col 中静默回退 '0.0'；须改用 must_pick_col 找不到直接抛错并打印候选列名",
+        "message": "禁止关键金额/本金/利息/额度/贴息列在 pick_col 中静默回退 '0.0'；须改用 must_pick_col 找不到直接抛错并打印候选列名（可选列用 'NULL' + SQL COALESCE）",
     },
 ]
 
@@ -671,7 +680,7 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
     {
         "id": "BUILTIN_REQUIRE_MANIFEST_ON_PARQUET",
         "if_code_present": True,
-        "when_pattern": r"write(?:\.mode\([^)]*\))?\.parquet",
+        "when_pattern": _PARQUET_WRITE_RE,
         "pattern": r"(?:_manifest|write_manifest|read_pq_verified|manifest_rows)",
         "scope": "code",
         "severity": "block",
@@ -679,8 +688,8 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
     },
     {
         "id": "BUILTIN_REQUIRE_PATCH_DIFF",
-        "if_code_present": True,
-        "when_pattern": r"(?:--mode\s+cluster|spark-submit|write(?:\.mode\([^)]*\))?\.parquet)",
+        "if_code_present": False,
+        "when_pattern": r"(?:spark-submit|--mode\s+cluster\b|" + _PARQUET_WRITE_RE + r")",
         "pattern": r"SCRIPT_PATCH_DIFF",
         "scope": "all",
         "severity": "block",
@@ -689,7 +698,7 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
     {
         "id": "BUILTIN_REQUIRE_NONZERO_OR_JOIN_GUARD",
         "if_code_present": True,
-        "when_pattern": r"write(?:\.mode\([^)]*\))?\.parquet",
+        "when_pattern": _PARQUET_WRITE_RE,
         "pattern": r"(?:audit_columns|nonzero|int_paid\s*>\s*0|JOIN_CONSERV|fanout|assert\s+)",
         "scope": "code",
         "severity": "warn",
@@ -699,14 +708,15 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
 
 
 def split_prose_and_code(body: str) -> tuple[str, str]:
-    """Split markdown email body into prose text and fenced code blocks."""
+    """Split markdown email body into prose text and fenced code blocks (CRLF-safe)."""
+    body_norm = body.replace("\r\n", "\n").replace("\r", "\n")
     code_chunks: list[str] = []
 
     def _capture(match: re.Match) -> str:
         code_chunks.append(match.group(1) or "")
         return "\n"
 
-    prose = re.sub(r"```[a-zA-Z0-9_+-]*\n(.*?)```", _capture, body, flags=re.S)
+    prose = re.sub(r"```[ \t]*[a-zA-Z0-9_+-]*[ \t]*\n(.*?)```", _capture, body_norm, flags=re.S)
     return prose, "\n\n".join(code_chunks)
 
 
@@ -1005,10 +1015,10 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
     g_chatter = run_preflight_guard("[COOP-CMD]", "辛苦了，请拍照回传。", rules_data={})
     assert not g_chatter["ok"] and g_chatter["block_count"] == 2, f"expected builtin prose blocks, got {g_chatter}"
 
-    # Fail-Fast cross-network engineering gate unit tests
+    # Fail-Fast cross-network engineering gate unit tests (incl. CRLF, repartition, bare write, ALLOW_MULTIPART)
     g_bad_eng = run_preflight_guard(
         "[COOP-CMD]",
-        "```python\nrp_int = pick_col(rp_c, ['int_amt'], '0.0', 'r')\ndf.coalesce(4).write.mode('overwrite').parquet(out)\n```\n",
+        "```python \r\ncr_lmt = pick_col(cr_c, ['lmt'], '0.0')\r\ndf.repartition(4).write.mode('overwrite').option('compression','snappy').parquet(out)\r\n```\r\n",
         rules_data={},
     )
     bad_ids = {b["id"] for b in g_bad_eng["blocks"]}
@@ -1017,7 +1027,21 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         "BUILTIN_NO_SILENT_ZERO_MONEY_COL",
         "BUILTIN_REQUIRE_MANIFEST_ON_PARQUET",
         "BUILTIN_REQUIRE_PATCH_DIFF",
-    }.issubset(bad_ids), f"expected all 4 Fail-Fast blocks, got {g_bad_eng}"
+    }.issubset(bad_ids), f"expected all 4 Fail-Fast blocks on CRLF+repartition, got {g_bad_eng}"
+
+    g_bare = run_preflight_guard(
+        "[COOP-CMD]",
+        "SCRIPT_PATCH_DIFF\n```python\ndf.write.mode('overwrite').parquet(out)\n_manifest = 1\nassert True\n```\n",
+        rules_data={},
+    )
+    assert any(b["id"] == "BUILTIN_NO_BARE_PARQUET_WRITE" for b in g_bare["blocks"]), f"expected bare parquet write block, got {g_bare}"
+
+    g_exempt = run_preflight_guard(
+        "[COOP-CMD]",
+        "SCRIPT_PATCH_DIFF\n```python\ndf.coalesce(4).write.mode('overwrite').parquet(out)  # ALLOW_MULTIPART\n_manifest = 1\nassert True\n```\n",
+        rules_data={},
+    )
+    assert g_exempt["ok"] is True, f"expected # ALLOW_MULTIPART exemption to pass, got {g_exempt}"
 
     g_good_eng = run_preflight_guard(
         "[COOP-CMD]",
