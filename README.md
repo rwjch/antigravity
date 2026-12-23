@@ -60,8 +60,8 @@ node pm_bot.mjs serve --daily 09:30
 
 ## 附带工具
 - [coop_mailer.py](./coop_mailer.py)：COOP-MODE 外网架构师跨平台发信工具（云端优先自动调用已连接的 Gmail 插件 HTTPS 发信，仅需收件人地址；本地/备用支持 Windows DPAPI 与 `COOP_SMTP_*` SMTP_SSL）。
-- [dp4_codec.py](./dp4_codec.py)：Dense-Pack 5.0 无表格连续流编解码与 2D 加权模 97（`W97 / C97 / G97`）校验库（纯标准库零依赖）。
-- [dp4_optical_decoder.py](./dp4_optical_decoder.py)：Dense-Pack 5.0 曲面屏手机照片（HEIC/JPG/PNG）高速全自动光学解码器（`min(R,G)` 彩色墨水增强 + 自动曲面网格校正 + 无硬编码合成字体/Tesseract-W97 域自适应自举 + 内联 C/SIMD 加速多线程模板匹配 + 严格 2D Mod-97 代数剥离求解 + 残差自动裁图审校，支持 `self-test` 合成端到端自检）。
+- [dp4_codec.py](./dp4_codec.py)：Dense-Pack 5.1（全屏内缩安全区）无表格连续流编解码与 2D 加权模 97（`W97 / C97 / G97`）校验库（纯标准库零依赖）。
+- [dp4_optical_decoder.py](./dp4_optical_decoder.py)：Dense-Pack 5.0/5.1 曲面屏手机照片（HEIC/JPG/PNG）高速全自动光学解码器（`min(R,G)` 彩色墨水增强 + 自动曲面网格校正 + 无硬编码合成字体/Tesseract-W97 域自适应自举 + 内联 C/SIMD 加速多线程模板匹配 + 严格 2D Mod-97 代数剥离求解 + 残差自动裁图审校，支持 `self-test` 合成端到端自检）。
 - [wecom_files.py](./wecom_files.py)：企业微信本地接收文件缓存与微盘只读整理/全文检索工具（仅本机运行）。
 - [wecom_aibot.mjs](./wecom_aibot.mjs)：智能机器人长连接本地文件助手。
 - [wecom_bot.py](./wecom_bot.py)：企业微信普通群机器人 Webhook 推送客户端。

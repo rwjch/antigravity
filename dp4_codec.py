@@ -26,7 +26,7 @@ from typing import Any
 
 MOD = 97
 NA_SENTINEL = 53  # Distinct from 0 so misreading '-' as '0' is caught by W97/C97.
-DEFAULT_BLOCK_ROWS = 40
+DEFAULT_BLOCK_ROWS = 30
 
 
 def _cell_int(val: Any) -> int:
@@ -151,7 +151,7 @@ def _render_stream_tokens(
     all_rows: list[list[Any]],
     rows_per_block: int = DEFAULT_BLOCK_ROWS,
 ) -> list[str]:
-    """Emit compact inline stream tokens (zero HTML table/padding whitespace, zero mid-number wraps) with 2D Mod-97 FEC."""
+    """Emit compact inline-block stream tokens (zero HTML table whitespace, zero mid-row splits unless >130 chars) with 2D Mod-97 FEC."""
     tokens: list[str] = []
     hdr_html = ",<wbr>".join(html.escape(h) for h in headers)
     meta_part = f"|<wbr>{html.escape(meta)}" if meta else ""
@@ -166,13 +166,19 @@ def _render_stream_tokens(
         for offset, (row, wv) in enumerate(zip(chunk, w97)):
             rnum = start + offset + 1
             cls = "r1" if (rnum % 2 == 0) else "r0"
-            vals_html = ",<wbr>".join(_esc_cell_html(v) for v in row)
-            tokens.append(
-                f'<span class="{cls}"><b class="rn">{rnum}:</b>{vals_html}<b class="w">~{wv:02d};</b></span>'
-            )
-        c_html = ",<wbr>".join(f"{cv:02d}" for cv in c97)
+            raw_vals = ",".join(_fmt_cell(v) for v in row)
+            if len(raw_vals) > 130:
+                vals_html = ",<wbr>".join(_esc_cell_html(v) for v in row)
+                tokens.append(
+                    f'<span class="{cls} rw"><b class="rn">{rnum}:</b>{vals_html}<b class="w">~{wv:02d};</b></span>'
+                )
+            else:
+                tokens.append(
+                    f'<span class="{cls}"><b class="rn">{rnum}:</b>{html.escape(raw_vals)}<b class="w">~{wv:02d};</b></span>'
+                )
+        c_html = ",".join(f"{cv:02d}" for cv in c97)
         tokens.append(
-            f'<span class="cchk">[C{start+1}-{start+len(chunk)}:{c_html}|<wbr>G{g97:02d}]</span>'
+            f'<span class="cchk">[C{start+1}-{start+len(chunk)}:{c_html}|G{g97:02d}]</span>'
         )
     return tokens
 
@@ -190,13 +196,13 @@ def render_dp4_html(
     blocks_per_page: int | None = None,
 ) -> str:
     """
-    Render a Dense-Pack 5.0 table-free continuous monospace stream viewer (`dp5_view.html`).
+    Render a Dense-Pack 5.1 Curved-Safe Fullscreen table-free continuous monospace stream viewer.
 
-    Chrome-verified on 2752x1152 (3440x1440 @ 125% DPI) & 1920x1080 + 1900x800 upload downscale:
-    - Zero HTML <table> padding whitespace, zero mid-number wraps (`<wbr>` at commas/pipes only).
-    - ~98-99% width & ~99% height viewport fill (370-480 rows/page).
-    - 13.5px bold Consolas guarantees 100% digit sharpness even after 2000x1500 smartphone upload downscale.
-    - Full 2D Mod-97 FEC (`~W97;` per record + inline `[C:...|G97]` per 40-record block).
+    Keeps full-viewport #fff background right up to the physical monitor bezel in F11 fullscreen
+    (giving curved-screen dewarping a sharp white/black boundary), while insetting the content
+    zone via body flexbox safe margins (16px top / 36px left-right / 28px bottom + 22px subtle
+    topbar + 10px gap -> data starts 48px below top bezel) so curved-edge shadows and vignette
+    never corrupt boundary lines or row numbers.
     """
     _ = (columns_per_page, blocks_per_page)
     tokens: list[str] = []
@@ -233,24 +239,27 @@ def render_dp4_html(
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>{html.escape(mission_title)} - Dense-Pack 5.0 Stream</title>
+<title>{html.escape(mission_title)} - Dense-Pack 5.1 Stream</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-:root{{--fs:{font_size_px}px}}
-html,body{{width:100%;height:100%;overflow:hidden;background:#fff;color:#000;font-family:Consolas,"JetBrains Mono","Courier New",monospace;font-size:var(--fs);line-height:1.18}}
-.topbar{{display:flex;justify-content:space-between;align-items:center;height:20px;padding:0 5px;border-bottom:1.5px solid #000;font-weight:700;font-size:11.5px;background:#fff}}
-.pnav{{background:#000;color:#fff;padding:0 6px;font-size:11px}}
-#stage{{width:100vw;height:calc(100vh - 20px);padding:2px 4px;overflow:hidden;word-break:normal;overflow-wrap:break-word;text-align:left}}
-#stage span{{display:inline;font-weight:600;letter-spacing:0.1px}}
+:root{{--fs:{font_size_px}px;--pad-t:16px;--pad-x:36px;--pad-b:28px}}
+html,body{{width:100%;height:100%;overflow:hidden;background:#fff;color:#000;font-family:Consolas,"JetBrains Mono","Courier New",monospace;font-variant-numeric:slashed-zero tabular-nums;letter-spacing:0.3px;font-size:var(--fs);line-height:1.22}}
+body{{padding:var(--pad-t) var(--pad-x) var(--pad-b) var(--pad-x);display:flex;flex-direction:column}}
+.topbar{{flex:0 0 22px;display:flex;justify-content:space-between;align-items:center;height:22px;padding:0 4px;margin-bottom:10px;border-bottom:1px solid #d1d5db;font-weight:700;font-size:11.5px;background:#fff;color:#374151}}
+.pnav{{background:#f3f4f6;color:#111;border:1px solid #d1d5db;padding:0 6px;font-size:11px;border-radius:2px}}
+#stage{{flex:1 1 auto;width:100%;min-height:0;overflow:hidden;word-break:normal;overflow-wrap:break-word;text-align:left}}
+#flow{{display:block;width:100%}}
+.r0,.r1{{display:inline-block;white-space:nowrap;max-width:100%;font-weight:600;padding:0 2px;margin:0 5px 1px 0;border-radius:1px}}
+.rw{{display:inline;white-space:normal}}
 .v,.rn,.w{{white-space:nowrap}}
-.dict{{background:#f3f4f6;padding:0 3px;margin-right:4px}}
-.thdr{{background:#111;color:#fff;font-weight:700;padding:0 3px;margin:0 4px 0 2px}}
-.r0{{background:#fff;padding:0 1px;margin-right:4px}}
-.r1{{background:#e6f0ff;padding:0 1px;margin-right:4px}}
+.dict{{display:inline;background:#f3f4f6;font-weight:600;padding:0 3px;margin-right:4px;overflow-wrap:break-word}}
+.thdr{{display:inline;background:#111;color:#fff;font-weight:700;padding:1px 5px;margin:0 12px 0 4px}}
+.r0{{background:#fff}}
+.r1{{background:#e6f0ff}}
 .rn{{color:#1d4ed8;font-weight:700}}
 .w{{background:#fef3c7;color:#000;font-weight:700}}
-.cchk{{background:#fde68a;color:#000;font-weight:700;padding:0 2px;margin:0 4px 0 1px}}
-.notes{{background:#fffbeb;padding:0 3px;margin-left:2px}}
+.cchk{{display:inline-block;white-space:nowrap;background:#fde68a;color:#000;font-weight:700;padding:0 3px;margin:0 5px 1px 0}}
+.notes{{display:inline;background:#fffbeb;font-weight:600;padding:0 3px;margin-left:2px;overflow-wrap:break-word}}
 </style>
 </head>
 <body>
@@ -270,7 +279,7 @@ html,body{{width:100%;height:100%;overflow:hidden;background:#fff;color:#000;fon
   var fs = {font_size_px};
 
   function repack(){{
-    var maxH = Math.max(20, stage.clientHeight - 6);
+    var maxH = Math.max(20, stage.clientHeight - 4);
     pages = [];
     var i = 0, n = TOKENS.length;
     while(i < n){{
@@ -278,13 +287,13 @@ html,body{{width:100%;height:100%;overflow:hidden;background:#fff;color:#000;fon
       var lo = i + 1, hi = n, best = i + 1;
       var step = 16;
       while(i + step < n){{
-        flow.innerHTML = TOKENS.slice(i, i + step).join('<wbr>');
+        flow.innerHTML = TOKENS.slice(i, i + step).join(' ');
         if(flow.offsetHeight <= maxH){{ lo = i + step; best = lo; step *= 2; }}
         else {{ hi = Math.min(n, i + step); break; }}
       }}
       while(lo <= hi){{
         var mid = (lo + hi) >> 1;
-        flow.innerHTML = TOKENS.slice(i, mid).join('<wbr>');
+        flow.innerHTML = TOKENS.slice(i, mid).join(' ');
         if(flow.offsetHeight <= maxH){{ best = mid; lo = mid + 1; }}
         else {{ hi = mid - 1; }}
       }}
@@ -299,10 +308,10 @@ html,body{{width:100%;height:100%;overflow:hidden;background:#fff;color:#000;fon
   function renderPage(){{
     var sl = pages[cur] || [0, 0];
     var slice = TOKENS.slice(sl[0], sl[1]);
-    flow.innerHTML = slice.join('<wbr>');
+    flow.innerHTML = slice.join(' ');
     var recs = flow.querySelectorAll('.r0,.r1').length;
     var fill = stage.clientHeight ? Math.min(100, Math.round((flow.offsetHeight / stage.clientHeight) * 100)) : 0;
-    pnav.textContent = 'PAGE ' + (cur + 1) + '/' + pages.length + ' | ' + recs + '行 | 填满' + fill + '% | F11全屏 | ←/→翻页 | +/-字号(' + fs.toFixed(1) + 'px) | DP5-MOD97';
+    pnav.textContent = 'PAGE ' + (cur + 1) + '/' + pages.length + ' | ' + recs + '行 | 填满' + fill + '% | F11全屏 | ←/→翻页 | +/-字号(' + fs.toFixed(1) + 'px) | DP5.1-MOD97';
   }}
 
   var rt = null;
@@ -356,19 +365,19 @@ def self_test() -> int:
     assert swap_res["ok"] is False and len(swap_res["bad_rows"]) == 1 and len(swap_res["bad_cols"]) == 2
 
     doc = render_dp4_html(
-        "DP5-SELFTEST",
+        "DP51-SELFTEST",
         ["@B 0=BankA", "@B 3=BankB", "@U 额=百万 率=bp"],
         [{"id": "T0", "title": "Smoke", "meta": "U:int", "headers": [f"c{i}" for i in range(1, 11)], "rows": sample_rows}],
         notes=["self-test only"],
     )
-    assert "DP5-MOD97" in doc and "<table" not in doc and "cchk" in doc and "offsetHeight" in doc
+    assert "DP5.1-MOD97" in doc and "<table" not in doc and "cchk" in doc and "offsetHeight" in doc and "--pad-x:36px" in doc
 
     print(
         json.dumps(
             {
                 "ok": True,
                 "mod": MOD,
-                "version": "5.0-table-free-stream",
+                "version": "5.1-curved-safe-fullscreen",
                 "tests": ["clean_pass", "single_cell_pinpoint_and_autocorrect", "na_vs_zero_detection", "col_swap_detection", "table_free_stream_render"],
             },
             ensure_ascii=False,

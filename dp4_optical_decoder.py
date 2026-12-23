@@ -1230,7 +1230,7 @@ def _decode_one_page_worker(args: tuple[dict[str, Any], bytes, float]) -> dict[s
                 except Exception:
                     pass
 
-        for m in re.finditer(r"([\[\|])([C6G0])(\d+)-(\d+):([0-9,\sGC]+)([\|\]1])([CG860])([0-9GC]{2})([\]\|1])", lstr):
+        for m in re.finditer(r"([\[\|])([C6G0])(\d+)-(\d+):([0-9,\sGC]+)([\|\[\]1])([CG860])([0-9GC]{2})([\]\|1])", lstr):
             cvals = [int(x) for x in m.group(5).replace(" ", "").replace("G", "6").replace("C", "0").split(",") if x.isdigit()]
             g_str = m.group(8).replace("G", "6").replace("C", "0")
             if not g_str.isdigit():
@@ -1391,9 +1391,9 @@ def extract_stream_events_with_boxes(decoded_pages: list[dict[str, Any]]) -> lis
     events: list[dict[str, Any]] = []
     pat = re.compile(
         r"(?P<cblk>[\[\|][C6G0](?P<rs>[0-9GC]{1,4})-(?P<re>[0-9GC]{1,4})[:;]"
-        r"(?P<cstr>[0-9,:GC]+)[\|\]1](?:[G6C80](?P<gs>[0-9GC\-~:]{2,3})|[:~](?P<gs_alt>[0-9GC\-~]{2,3}))(?:[\]\|17]|(?=\s|$)))"
+        r"(?P<cstr>[0-9,:GC]+)[\|\[\]1](?:[G6C80](?P<gs>[0-9GC\-~:]{2,3})|[:~](?P<gs_alt>[0-9GC\-~]{2,3}))(?:[\]\|17]|(?=\s|$)))"
         r"|(?P<cblk_trunc>(?:(?<=[\s;\]])|(?<=^))[^\s\[\];]{0,16}?(?P<re2>[0-9GC]{1,4})[:;]"
-        r"(?P<cstr2>(?:[0-9GC]{2}[:,]){5,}[0-9GC]{2})[\|\]1][G6C80](?P<gs2>[0-9GC\-~:]{2,3})(?:[\]\|17]|(?=\s|$)))"
+        r"(?P<cstr2>(?:[0-9GC]{2}[:,]){5,}[0-9GC]{2})[\|\[\]1][G6C80](?P<gs2>[0-9GC\-~:]{2,3})(?:[\]\|17]|(?=\s|$)))"
         r"|(?P<row>(?:(?<![0-9\-])(?P<rno>\d{1,4})|(?:(?<=[\s;\]])|(?<=^))[^\s;\]\|:]{1,10}|;(?=[:;]))[:;]"
         r"(?P<vstr>[0-9,\-:GC]+?(?:~[0-9][0-9,\-:GC]*?)??)"
         r"(?:~~|~-|(?<=[0-9])-\~|:~|~:|~|(?<=[0-9])--?(?=[0-9GC]{2}(?:[;:,]|[-1](?=\s|$|\[))))"
@@ -1612,6 +1612,8 @@ def infer_schema_from_events(
             m = re.search(r"\[?\s*([A-Za-z0-9_.\-]+)[^|]*\|([^\]\n]+)", txt)
             if m:
                 tid = m.group(1)
+                if tid.upper() == "PAGE":
+                    continue
                 rest = m.group(2)
                 if "|" in rest:
                     rest = rest.split("|")[-1]
