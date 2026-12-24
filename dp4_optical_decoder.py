@@ -36,13 +36,14 @@ Key Engineering Features:
 
 Usage:
   python3 dp4_optical_decoder.py self-test
-  python3 dp4_optical_decoder.py decode <input_dir_or_glob> --out-dir <work_dir> [--schema schema.json] [--overrides overrides.json] [--workers 4]
+  python3 dp4_optical_decoder.py decode <input_dir_or_glob> --out-dir <work_dir> --from-script <pack_script.py> [--schema schema.json] [--overrides overrides.json] [--workers 4]
 """
 
 from __future__ import annotations
 
 import argparse
 import array
+import ast
 import concurrent.futures
 import ctypes
 import glob
@@ -546,10 +547,45 @@ def is_already_flat_screenshot(im_gray: Any) -> bool:
     return bright >= 6
 
 
-def dewarp_image(src_path: str, out_path: str, *, force_flat: bool = False) -> tuple[int, int, str]:
-    """Convert HEIC/JPG/PNG to crisp flattened grayscale PNG. Auto-detects curved bezel vs screenshot."""
+def is_already_normalized_flat(raw_mode: str, im_gray: Any) -> bool:
+    """Detect pre-flattened `_flat.png` grayscale images so we NEVER double-clip ink strokes."""
+    if raw_mode != "L":
+        return False
+    w, h = im_gray.size
+    if w < 64 or h < 64:
+        return False
+    buf = im_gray.tobytes()
+    step = max(1, (w * h) // 4096)
+    tot = pure_w = 0
+    for idx in range(0, w * h, step):
+        tot += 1
+        if buf[idx] >= 252:
+            pure_w += 1
+    return tot > 0 and (pure_w / float(tot)) >= 0.68
+
+
+def dewarp_image(
+    src_path: str,
+    out_path: str,
+    *,
+    force_flat: bool = False,
+    reuse_flat: bool = True,
+) -> tuple[int, int, str]:
+    """Convert HEIC/JPG/PNG to crisp flattened grayscale PNG. Auto-detects curved bezel vs screenshot & caches flat output."""
     _require_pil()
     src = Path(src_path)
+    out_p = Path(out_path)
+    if (
+        reuse_flat
+        and out_p.exists()
+        and out_p.stat().st_size > 0
+        and os.path.abspath(str(src)) != os.path.abspath(str(out_p))
+        and out_p.stat().st_mtime >= src.stat().st_mtime
+    ):
+        with Image.open(out_p) as cached_im:
+            cw, ch = cached_im.size
+        return cw, ch, "cached_flat"
+
     tmp_png: Path | None = None
     if src.suffix.lower() in (".heic", ".heif"):
         hc = shutil.which("heif-convert")
@@ -567,8 +603,14 @@ def dewarp_image(src_path: str, out_path: str, *, force_flat: bool = False) -> t
         load_path = str(src)
 
     try:
+        with Image.open(load_path) as probe_im:
+            raw_mode = probe_im.mode
         im = load_ink_gray(load_path)
         w, h = im.size
+        if is_already_normalized_flat(raw_mode, im) and is_already_flat_screenshot(im):
+            if os.path.abspath(str(src)) != os.path.abspath(str(out_p)):
+                im.save(out_path, compress_level=1)
+            return w, h, "pre_flattened"
         if force_flat or is_already_flat_screenshot(im):
             clean = _flatten_illumination(im)
             clean.save(out_path, compress_level=1)
@@ -952,10 +994,10 @@ def _ocr_black_header_bars(flat_path: str, bars: list[tuple[int, int, int, int]]
     return out
 
 
-def _process_one_page_worker(args: tuple[str, str, bool, bool]) -> dict[str, Any]:
-    src_path, flat_path, force_flat, ocr_headers = args
+def _process_one_page_worker(args: tuple[str, str, bool, bool, bool]) -> dict[str, Any]:
+    src_path, flat_path, force_flat, ocr_headers, reuse_flat = args
     t0 = time.time()
-    w, h, mode = dewarp_image(src_path, flat_path, force_flat=force_flat)
+    w, h, mode = dewarp_image(src_path, flat_path, force_flat=force_flat, reuse_flat=reuse_flat)
     t1 = time.time()
     buf, bw, bh, lines, header_bars = load_clean_lines(flat_path)
     page_lines = []
@@ -1394,9 +1436,9 @@ def extract_stream_events_with_boxes(decoded_pages: list[dict[str, Any]]) -> lis
         r"(?P<cstr>[0-9,:GC]+)[\|\[\]1](?:[G6C80](?P<gs>[0-9GC\-~:]{2,3})|[:~](?P<gs_alt>[0-9GC\-~]{2,3}))(?:[\]\|17]|(?=\s|$)))"
         r"|(?P<cblk_trunc>(?:(?<=[\s;\]])|(?<=^))[^\s\[\];]{0,16}?(?P<re2>[0-9GC]{1,4})[:;]"
         r"(?P<cstr2>(?:[0-9GC]{2}[:,]){5,}[0-9GC]{2})[\|\[\]1][G6C80](?P<gs2>[0-9GC\-~:]{2,3})(?:[\]\|17]|(?=\s|$)))"
-        r"|(?P<row>(?:(?<![0-9\-])(?P<rno>\d{1,4})|(?:(?<=[\s;\]])|(?<=^))[^\s;\]\|:]{1,10}|;(?=[:;]))[:;]"
+        r"|(?P<row>(?:(?:(?<=[\s;\]])|(?<=^))(?P<rno_h>\d{1,4})-(?=[0-9]+,)|(?:(?<![0-9\-])(?P<rno>\d{1,4})|(?:(?<=[\s;\]])|(?<=^))[^\s;\]\|:]{1,10}|;(?=[:;]))[:;])"
         r"(?P<vstr>[0-9,\-:GC]+?(?:~[0-9][0-9,\-:GC]*?)??)"
-        r"(?:~~|~-|(?<=[0-9])-\~|:~|~:|~|(?<=[0-9])--?(?=[0-9GC]{2}(?:[;:,]|[-1](?=\s|$|\[))))"
+        r"(?:~~|~-|(?<=[0-9])-\~|:~|~:|~|(?<=[0-9])--?(?=[0-9GC]{2}(?:[;:,]|[-1](?=\s|$|\[)))|(?<=[0-9]):(?=[0-9GC]{2}[;:](?=\s|$|\[)))"
         r"(?P<ws>[0-9GC]-?[0-9GC]|[0-9GC;]{2}|[0-9GC]{3})(?:[;:,]|[-1](?=\s|$|\[)))"
     )
 
@@ -1500,14 +1542,17 @@ def extract_stream_events_with_boxes(decoded_pages: list[dict[str, Any]]) -> lis
             if cvals and (g97 >= 0 and sum((j + 1) * cvals[j] for j in range(len(cvals))) % 97 == g97 % 97):
                 events.append({"type": "CBLK", "r_s": -1, "r_e": r_e, "cvals": cvals, "g97": g97, "box": box})
         else:
-            rno = int(m.group("rno")) if m.group("rno") else -1
-            raw_vstr = m.group("vstr").replace("G", "6").replace("C", "0")
-            # Strip stray interior hyphens/tildes between digits (e.g. '4-1' -> '41', '4~1' -> '41')
-            # and any trailing '-' immediately before '~' (e.g. '0-~31;' -> '0')
-            raw_vstr = re.sub(r"(?<=\d)[-~](?=\d)", "", raw_vstr)
+            rno_s = m.group("rno") or m.group("rno_h")
+            rno = int(rno_s) if rno_s else -1
+            raw_vorig = m.group("vstr").replace("G", "6").replace("C", "0")
+            if len(raw_vorig) >= 2 and raw_vorig.endswith("-") and raw_vorig[-2].isdigit():
+                raw_vorig = raw_vorig[:-1]
+            # Strip stray interior hyphens/tildes between digits (e.g. '4-1' -> '41', '4~1' -> '41'),
+            # and also try comma-replacement ('4-44' -> '4,44') or split-glyph collapse ('4-44' -> '44')!
+            raw_vstr = re.sub(r"(?<=\d)[-~](?=\d)", "", raw_vorig)
             if len(raw_vstr) >= 2 and raw_vstr.endswith("-") and raw_vstr[-2].isdigit():
                 raw_vstr = raw_vstr[:-1]
-            w_str = m.group("ws").replace("-", "").replace("G", "6").replace("C", "0")
+            w_str = m.group("ws").replace("-", "").replace(";", "").replace("G", "6").replace("C", "0")
             w_cands: list[int] = []
             if len(w_str) == 2 and w_str.isdigit():
                 w_cands.append(int(w_str))
@@ -1526,6 +1571,9 @@ def extract_stream_events_with_boxes(decoded_pages: list[dict[str, Any]]) -> lis
             cand_vstrs = [raw_vstr.replace(":", ",")]
             if ":" in raw_vstr:
                 cand_vstrs.append(raw_vstr.replace(":", ""))
+            if re.search(r"(?<=\d)-(?=\d)", raw_vorig):
+                cand_vstrs.append(re.sub(r"(?<=\d)-(\d)", "", raw_vorig).replace(":", ","))
+                cand_vstrs.append(re.sub(r"(?<=\d)-(?=\d)", ",", raw_vorig).replace(":", ","))
             raw_v: list[str] = []
             opt_alts: list[tuple[list[str], int]] = []
             for cv in cand_vstrs:
@@ -2163,8 +2211,309 @@ def _emit_review_crops(
 
 
 # =============================================================================
-# 6. END-TO-END ORCHESTRATOR & CLI
+# 6. AST SCHEMA EXTRACTOR, VITERBI STREAM ALIGNER & END-TO-END ORCHESTRATOR
 # =============================================================================
+
+def extract_schema_from_script(py_path: str) -> list[dict[str, Any]]:
+    """
+    Deterministically extract ordered Dense-Pack table specs (`id`, `ncols`, `headers`,
+    `is_dict`, `optional`) directly from a COOP Python pack script's AST so callers
+    never need to hand-write a JSON schema before decoding!
+    """
+    src = Path(py_path).read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=py_path)
+    specs: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _sv(node: Any) -> str | None:
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+    def _walk_stmts(stmts: list[Any], optional: bool = False) -> None:
+        for st in stmts:
+            if isinstance(st, ast.If):
+                _walk_stmts(st.body, optional=True)
+                _walk_stmts(st.orelse, optional=True)
+                continue
+            for node in ast.walk(st):
+                if isinstance(node, ast.Call):
+                    fn = (
+                        node.func.id
+                        if isinstance(node.func, ast.Name)
+                        else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+                    )
+                    if fn in ("_encode_all", "_enc"):
+                        kw = {k.arg: _sv(k.value) for k in node.keywords if k.arg}
+                        dtid = kw.get("dict_tbl_id")
+                        if dtid and dtid not in seen:
+                            seen.add(dtid)
+                            specs.append({
+                                "id": dtid,
+                                "ncols": 2,
+                                "exp_rows": 0,
+                                "block_rows": 30,
+                                "headers": [kw.get("hdr_id") or "c1", kw.get("hdr_lbl") or "c2"],
+                                "is_dict": True,
+                                "optional": True,
+                            })
+                    elif fn == "append" and node.args and isinstance(node.args[0], ast.Dict):
+                        kv = {_sv(k): v for k, v in zip(node.args[0].keys, node.args[0].values) if _sv(k)}
+                        tid = _sv(kv.get("id")) if "id" in kv else None
+                        hn = kv.get("headers")
+                        if tid and isinstance(hn, (ast.List, ast.Tuple)) and tid not in seen:
+                            hdrs = [_sv(e) or f"c{i + 1}" for i, e in enumerate(hn.elts)]
+                            if hdrs:
+                                seen.add(tid)
+                                is_d = "_DICT" in tid.upper()
+                                specs.append({
+                                    "id": tid,
+                                    "ncols": len(hdrs),
+                                    "exp_rows": 0,
+                                    "block_rows": 30,
+                                    "headers": hdrs,
+                                    "is_dict": is_d,
+                                    "optional": optional or is_d,
+                                })
+
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in ("run_pack", "pack_html", "build_pack"):
+            _walk_stmts(node.body, optional=False)
+    if not specs:
+        _walk_stmts(tree.body, optional=False)
+    return specs
+
+
+def merge_script_and_json_schemas(
+    script_specs: list[dict[str, Any]] | None,
+    json_specs: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    if script_specs and json_specs:
+        by_id = {s["id"]: s for s in json_specs}
+        merged_out: list[dict[str, Any]] = []
+        used: set[str] = set()
+        for sp in script_specs:
+            tid = sp["id"]
+            if tid in by_id:
+                ov = dict(sp)
+                ov.update(by_id[tid])
+                if "_DICT" in tid.upper():
+                    ov.setdefault("is_dict", True)
+                merged_out.append(ov)
+                used.add(tid)
+            elif sp.get("optional"):
+                continue
+            else:
+                merged_out.append(sp)
+        for js in json_specs:
+            if js["id"] not in used:
+                ov = dict(js)
+                if "_DICT" in ov["id"].upper():
+                    ov.setdefault("is_dict", True)
+                merged_out.append(ov)
+        return merged_out
+    if json_specs:
+        out = []
+        for js in json_specs:
+            ov = dict(js)
+            if "_DICT" in ov["id"].upper():
+                ov.setdefault("is_dict", True)
+            out.append(ov)
+        return out
+    return script_specs
+
+
+def align_events_viterbi(
+    events: list[dict[str, Any]],
+    specs: list[dict[str, Any]],
+    header_bar_locs: list[tuple[str, float, int]] | None = None,
+) -> list[list[dict[str, Any]]]:
+    """
+    Globally partition `events[0..N-1]` across ordered `specs[0..M-1]` via Viterbi DP.
+    Prevents corrupted table tails or non-numeric string `*_DICT` tables from ever freezing
+    `t_idx` or shifting downstream table assignments!
+    """
+    n_ev = len(events)
+    n_tb = len(specs)
+    if n_ev == 0 or n_tb == 0:
+        return [[] for _ in range(n_tb)]
+
+    neg_inf = -(10 ** 9)
+    em = [[0] * n_tb for _ in range(n_ev)]
+    ev_r = [0] * n_ev
+    ev_is_reset = [False] * n_ev
+    bar_before = [False] * n_ev
+
+    if header_bar_locs:
+        bars_by_pg: dict[str, list[tuple[float, int]]] = defaultdict(list)
+        for pg_nm, ym, x0 in header_bar_locs:
+            bars_by_pg[pg_nm].append((ym, x0))
+        prev_pos: tuple[str, float, int] | None = None
+        for i, ev in enumerate(events):
+            bx = ev.get("box")
+            pos = (bx["page"], 0.5 * (bx["y0"] + bx["y1"]), bx["x0"]) if bx else None
+            if pos and prev_pos:
+                if pos[0] == prev_pos[0]:
+                    pg_nm, y1, x1 = prev_pos
+                    _, y2, x2 = pos
+                    for bym, bx0 in bars_by_pg[pg_nm]:
+                        after_1 = (bym > y1 + 14) or (abs(bym - y1) <= 14 and bx0 > x1 - 10)
+                        before_2 = (bym < y2 - 14) or (abs(bym - y2) <= 14 and bx0 < x2 + 10)
+                        if after_1 and before_2:
+                            bar_before[i] = True
+                            break
+                else:
+                    for bym, _ in bars_by_pg[prev_pos[0]]:
+                        if bym > prev_pos[1] + 14:
+                            bar_before[i] = True
+                            break
+                    if not bar_before[i]:
+                        for bym, bx0 in bars_by_pg[pos[0]]:
+                            if bym < pos[1] - 14 or (abs(bym - pos[1]) <= 14 and bx0 < pos[2] + 10):
+                                bar_before[i] = True
+                                break
+            if pos:
+                prev_pos = pos
+
+    for i, ev in enumerate(events):
+        if ev["type"] == "CBLK":
+            cv, g = ev["cvals"], ev["g97"]
+            nc = len(cv)
+            g_ok = bool(cv) and (0 <= g < 97) and (sum((j + 1) * cv[j] for j in range(nc)) % 97 == g % 97)
+            rs, re_v = ev["r_s"], ev["r_e"]
+            ev_r[i] = re_v if re_v > 0 else max(1, rs)
+            if rs == 1 or (rs == -1 and 1 <= re_v <= 30):
+                ev_is_reset[i] = True
+            for t, sp in enumerate(specs):
+                s_nc = sp["ncols"]
+                exp_n = sp.get("exp_rows", 0)
+                if nc == s_nc:
+                    sc = 28 if g_ok else 12
+                    if exp_n > 0:
+                        if re_v == exp_n:
+                            sc += 18
+                        elif 1 <= re_v <= exp_n:
+                            sc += 4
+                        elif rs > exp_n:
+                            sc -= 22
+                else:
+                    sc = -18
+                em[i][t] = sc
+        else:
+            rno, vals, w97 = ev["rno"], ev["vals"], ev["w97"]
+            ev_r[i] = rno
+            if 1 <= rno <= 12:
+                ev_is_reset[i] = True
+            nc = len(vals)
+            w_ok = w97 >= 0 and _row_w97(vals) == w97
+            alt_lens = {len(av): (_row_w97(av) == aw) for av, aw in ev.get("opt_alts", [])}
+            for t, sp in enumerate(specs):
+                if sp.get("is_dict"):
+                    em[i][t] = -12
+                    continue
+                s_nc = sp["ncols"]
+                exp_n = sp.get("exp_rows", 0)
+                if nc == s_nc:
+                    sc = 14 if w_ok else 5
+                elif s_nc in alt_lens:
+                    sc = 12 if alt_lens[s_nc] else 4
+                elif s_nc < nc <= s_nc + 2 and (w97 >= 0 and _row_w97(vals[-s_nc:]) == w97):
+                    sc = 11
+                else:
+                    sc = -10
+                if exp_n > 0 and rno > 0:
+                    if rno <= exp_n:
+                        sc += 3
+                    elif rno > exp_n + 2:
+                        sc -= 20
+                em[i][t] = sc
+
+    skip_pen = [[0] * n_tb for _ in range(n_tb)]
+    for t1 in range(n_tb):
+        acc = 0
+        for t2 in range(t1 + 1, n_tb):
+            if t2 - 1 > t1:
+                mid = specs[t2 - 1]
+                acc += -2 if (mid.get("optional") or mid.get("is_dict")) else -90
+            skip_pen[t1][t2] = acc
+
+    dp = [[neg_inf] * n_tb for _ in range(n_ev)]
+    prv = [[-1] * n_tb for _ in range(n_ev)]
+    for t in range(n_tb):
+        init_skip = sum(-2 if (specs[k].get("optional") or specs[k].get("is_dict")) else -90 for k in range(t))
+        dp[0][t] = init_skip + em[0][t]
+
+    for i in range(1, n_ev):
+        r_cur = ev_r[i]
+        r_prv = ev_r[i - 1]
+        hb_bonus = 14 if bar_before[i] else 0
+        rst_bonus = 10 if (ev_is_reset[i] or (r_cur > 0 and r_prv > 15 and r_cur < r_prv - 10)) else 0
+        stay_drop_pen = -8 if (bar_before[i] and ev_is_reset[i] and r_prv >= 5) else 0
+        jmp_base = -18 + hb_bonus + rst_bonus
+        for t in range(n_tb):
+            best_v = dp[i - 1][t] + stay_drop_pen
+            best_p = t
+            for t0 in range(t):
+                cand = dp[i - 1][t0] + skip_pen[t0][t] + jmp_base
+                if cand > best_v:
+                    best_v = cand
+                    best_p = t0
+            dp[i][t] = best_v + em[i][t]
+            prv[i][t] = best_p
+
+    best_end_v = neg_inf
+    best_t = n_tb - 1
+    for t in range(n_tb):
+        tail_skip = sum(-2 if (specs[k].get("optional") or specs[k].get("is_dict")) else -90 for k in range(t + 1, n_tb))
+        v = dp[n_ev - 1][t] + tail_skip
+        if v > best_end_v:
+            best_end_v = v
+            best_t = t
+
+    assign_t = [0] * n_ev
+    cur_t = best_t
+    for i in range(n_ev - 1, -1, -1):
+        assign_t[i] = cur_t
+        cur_t = prv[i][cur_t]
+
+    buckets: list[list[dict[str, Any]]] = [[] for _ in range(n_tb)]
+    for i, ev in enumerate(events):
+        buckets[assign_t[i]].append(ev)
+    return buckets
+
+
+def infer_exp_rows_for_bucket(evs: list[dict[str, Any]], spec: dict[str, Any]) -> int:
+    """Infer exact table row count from G97-verified CBLKs and neighbor-consistent W97 ROW indices."""
+    if spec.get("exp_rows", 0) > 0:
+        return int(spec["exp_rows"])
+    s_nc = spec["ncols"]
+    blk_sz = spec.get("block_rows", 30)
+    c_ends: list[int] = []
+    for ev in evs:
+        if ev["type"] == "CBLK" and len(ev["cvals"]) == s_nc:
+            cv, g = ev["cvals"], ev["g97"]
+            g_ok = (0 <= g < 97) and (sum((j + 1) * cv[j] for j in range(s_nc)) % 97 == g % 97)
+            rs, re_v = ev["r_s"], ev["r_e"]
+            blk_ok = (rs <= 0 or ((rs - 1) % blk_sz == 0 and rs <= re_v <= rs + blk_sz - 1))
+            if g_ok and blk_ok and 1 <= re_v <= 5000:
+                c_ends.append(re_v)
+    r_nos: list[int] = []
+    for ev in evs:
+        if ev["type"] == "ROW" and 1 <= ev["rno"] <= 5000:
+            if len(ev["vals"]) == s_nc and ev["w97"] >= 0 and _row_w97(ev["vals"]) == ev["w97"]:
+                r_nos.append(ev["rno"])
+    all_pts = sorted(set(c_ends + r_nos))
+    if not all_pts:
+        return 0
+    c_set = set(c_ends)
+    consistent: list[int] = []
+    for v in all_pts:
+        if v in c_set:
+            consistent.append(v)
+        elif v <= blk_sz and len(all_pts) <= 2:
+            consistent.append(v)
+        elif any(u != v and abs(u - v) <= blk_sz for u in all_pts):
+            consistent.append(v)
+    return max(consistent) if consistent else (max(c_ends) if c_ends else all_pts[0])
+
 
 def decode_batch(
     input_paths: list[str],
@@ -2174,6 +2523,7 @@ def decode_batch(
     overrides_path: str | None = None,
     workers: int = 4,
     force_flat: bool = False,
+    reuse_flat: bool = True,
     verbose: bool = True,
 ) -> dict[str, Any]:
     """Run the complete end-to-end DP4 optical decode + 2D Mod-97 verification pipeline."""
@@ -2193,7 +2543,7 @@ def decode_batch(
     # Stage 1+2: Parallel Dewarp + Segmentation (+ Black Header Bar OCR when auto-schema)
     auto_schema = schema_specs is None
     work_items = [
-        (p, str(flat_dir / f"{Path(p).stem}_flat.png"), force_flat, auto_schema)
+        (p, str(flat_dir / f"{Path(p).stem}_flat.png"), force_flat, auto_schema, reuse_flat)
         for p in input_paths
     ]
     pages: list[dict[str, Any]] = []
@@ -2255,7 +2605,7 @@ def decode_batch(
 
     t_dec_done = time.time()
 
-    # Stage 5: Parse events across Pass 2 + Pass 1, Auto-Discover Schema (if needed), Solve 2D Mod-97!
+    # Stage 5: Parse events across Pass 2 + Pass 1, Align Globally via Viterbi, Solve 2D Mod-97!
     ev_p2 = extract_stream_events_with_boxes(p2_res)
     ev_p1 = extract_stream_events_with_boxes(p1_res)
 
@@ -2265,20 +2615,36 @@ def decode_batch(
             print(f"[AUTO-SCHEMA] Discovered {len(schema_specs)} tables: "
                   + ", ".join(f"{s['id']}({s['exp_rows']}x{s['ncols']})" for s in schema_specs), flush=True)
 
-    merged: dict[str, dict[str, Any]] = {
-        spec["id"]: {"rows": defaultdict(list), "cblks": defaultdict(list), "boxes": {}}
-        for spec in schema_specs
-    }
-    for tag, evs in [("p2", ev_p2), ("p1", ev_p1)]:
-        asg = assign_neighbor_anchored(evs, schema_specs)
-        for tid, data in asg.items():
-            for rno, lst in data["rows"].items():
+    bar_locs: list[tuple[str, float, int]] = []
+    for pg in pages:
+        for bx0, by0, _, by1 in pg.get("header_bars", []):
+            if by0 > 20:
+                bar_locs.append((pg["name"], 0.5 * (by0 + by1), bx0))
+
+    b_p2 = align_events_viterbi(ev_p2, schema_specs, bar_locs)
+    b_p1 = align_events_viterbi(ev_p1, schema_specs, bar_locs)
+
+    active_specs: list[dict[str, Any]] = []
+    merged: dict[str, dict[str, Any]] = {}
+    for idx, spec in enumerate(schema_specs):
+        exp_n = infer_exp_rows_for_bucket(b_p2[idx] + b_p1[idx], spec)
+        if exp_n <= 0 and spec.get("optional"):
+            continue
+        sp_use = dict(spec, exp_rows=exp_n)
+        active_specs.append(sp_use)
+        tid = sp_use["id"]
+        merged[tid] = {"rows": defaultdict(list), "cblks": defaultdict(list), "boxes": {}}
+        if sp_use.get("is_dict"):
+            continue
+        for tag, b_evs in [("p2", b_p2[idx]), ("p1", b_p1[idx])]:
+            asg = assign_neighbor_anchored(b_evs, [sp_use])[tid]
+            for rno, lst in asg["rows"].items():
                 for vals, w97, src in lst:
                     merged[tid]["rows"][rno].append((vals, w97, f"{tag}:{src}"))
-            for rng, lst in data["cblks"].items():
+            for rng, lst in asg["cblks"].items():
                 for cvals, g97, src in lst:
                     merged[tid]["cblks"][rng].append((cvals, g97, f"{tag}:{src}"))
-            for rno, bx in data["boxes"].items():
+            for rno, bx in asg["boxes"].items():
                 if rno not in merged[tid]["boxes"]:
                     merged[tid]["boxes"][rno] = bx
 
@@ -2299,13 +2665,28 @@ def decode_batch(
     failed_blocks: list[dict[str, Any]] = []
     tot_blks = ok_blks = tot_rows = ok_rows = 0
 
-    for spec in schema_specs:
+    for spec in active_specs:
         tid = spec["id"]
         ncols = spec["ncols"]
         exp_n = spec["exp_rows"]
         blk_sz = spec.get("block_rows", 30)
+        if spec.get("is_dict"):
+            out_tables[tid] = {
+                "headers": spec.get("headers", [f"c{j + 1}" for j in range(ncols)]),
+                "ncols": ncols,
+                "exp_rows": exp_n,
+                "is_dict": True,
+                "verified_rows": 0,
+                "rows": [],
+            }
+            if verbose:
+                print(f"  {tid:16s}: [STRING_DICT] exp_rows={exp_n} (non-numeric dictionary table)", flush=True)
+            continue
+
         t_blks = t_ok_blks = t_ok_rows = 0
         t_rows_v: dict[int, list[Any]] = {}
+        if exp_n <= 0:
+            failed_blocks.append({"tid": tid, "range": [1, 0], "diag": {"reason": "NO_EVENTS_FOR_REQUIRED_TABLE"}})
         for r_s in range(1, exp_n + 1, blk_sz):
             r_e = min(exp_n, r_s + blk_sz - 1)
             t_blks += 1
@@ -2332,7 +2713,7 @@ def decode_batch(
             "rows": [t_rows_v.get(r) for r in range(1, exp_n + 1)],
         }
         if verbose:
-            print(f"  {tid:12s}: blocks={t_ok_blks:2d}/{t_blks:2d} | rows={t_ok_rows:4d}/{exp_n:4d} ({100.0 * t_ok_rows / max(1, exp_n):5.1f}%)", flush=True)
+            print(f"  {tid:16s}: blocks={t_ok_blks:2d}/{t_blks:2d} | rows={t_ok_rows:4d}/{exp_n:4d} ({100.0 * t_ok_rows / max(1, exp_n):5.1f}%)", flush=True)
 
     review_sheet = _emit_review_crops(failed_blocks, merged, out_p) if failed_blocks else None
     t_end = time.time()
@@ -2375,7 +2756,8 @@ def run_self_test() -> int:
     """
     Generate a synthetic 2-table, 68-row DP-Stream image in-memory (mimicking blue row numbers,
     alternating pale-blue strips, solid black header bars, red checksums, and mild Gaussian blur),
-    run the full end-to-end decoder with ZERO hardcoded ground truth, AND test the algebraic
+    run the full end-to-end decoder with ZERO hardcoded ground truth, test `--from-script` AST
+    extraction + Viterbi string-dict crossing + CLI discipline gate, AND test the algebraic
     2D Mod-97 peeling solver on injected 1-digit & 2-digit OCR errors.
     """
     _require_pil()
@@ -2446,13 +2828,39 @@ def run_self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="dp4_opt_test_") as td:
         img_p = Path(td) / "synth_p1.png"
         im.save(img_p)
-        res = decode_batch([str(img_p)], str(Path(td) / "out"), schema_specs=synth_specs, workers=1, force_flat=True, verbose=False)
-        assert res["ok"], f"End-to-end synthetic optical decode failed: {res['failed_blocks']}"
+
+        # Test AST --from-script extraction (including unrendered optional *_DICT + exp_rows=0 auto-inference!)
+        synth_py = Path(td) / "synth_pack.py"
+        synth_py.write_text(
+            "def run_pack(tables):\n"
+            "    _enc(k, w, 'D', dict_tbl_id='S0.OPT_DICT', hdr_id='id', hdr_lbl='lbl')\n"
+            "    tables.append({'id': 'S1.SYN', 'headers': ['id', 'val', 'score', 'opt', 'ym'], 'rows': []})\n"
+            "    if opt_flag:\n"
+            "        tables.append({'id': 'S1B.SKIP', 'headers': ['a', 'b', 'c'], 'rows': []})\n"
+            "    tables.append({'id': 'S2.SYN', 'headers': ['id', 'sc', 'amt', 'delta', 'cnt', 'flg'], 'rows': []})\n",
+            encoding="utf-8",
+        )
+        ast_specs = extract_schema_from_script(str(synth_py))
+        assert [s["id"] for s in ast_specs] == ["S0.OPT_DICT", "S1.SYN", "S1B.SKIP", "S2.SYN"], ast_specs
+        res = decode_batch([str(img_p)], str(Path(td) / "out"), schema_specs=ast_specs, workers=1, force_flat=True, verbose=False)
+        assert res["ok"], f"End-to-end --from-script optical decode failed: {res['failed_blocks']}"
         assert res["blocks_verified"] == 4 and res["rows_verified"] == 68
         assert res["tables"]["S1.SYN"]["rows"] == tbl1_rows, "S1.SYN decoded rows mismatch!"
         assert res["tables"]["S2.SYN"]["rows"] == tbl2_rows, "S2.SYN decoded rows mismatch!"
 
-        # Also test zero-config AUTO-SCHEMA discovery (schema_specs=None)
+        # Test cached flat reuse AND pre-flattened PNG guard (passing _flat.png directly must NOT corrupt!)
+        flat_saved = Path(td) / "out" / "flat" / "synth_p1_flat.png"
+        res_re = decode_batch([str(flat_saved)], str(Path(td) / "out_preflat"), schema_specs=synth_specs, workers=1, verbose=False)
+        assert res_re["ok"] and res_re["rows_verified"] == 68, "Pre-flattened _flat.png guard failed!"
+
+        # Test CLI hard discipline gate: running `decode` without --schema / --from-script MUST return EXIT 2!
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "decode", str(img_p), "--out-dir", str(Path(td) / "out_blk")],
+            capture_output=True, text=True,
+        )
+        assert proc.returncode == 2 and "DISCIPLINE-BLOCK" in proc.stderr, f"Expected DISCIPLINE-BLOCK exit 2, got {proc.returncode}: {proc.stderr}"
+
+        # Also test explicit --allow-auto-schema mode (schema_specs=None)
         res_auto = decode_batch([str(img_p)], str(Path(td) / "out_auto"), schema_specs=None, workers=1, force_flat=True, verbose=False)
         assert res_auto["ok"], f"Auto-schema synthetic decode failed: {res_auto['failed_blocks']}"
         assert res_auto["rows_verified"] == 68
@@ -2470,8 +2878,8 @@ def run_self_test() -> int:
 
     print(
         f"[SELF-TEST PASS] C-kernel={'ON' if get_c_kernel() else 'OFF'} | "
-        f"synthetic_e2e=68/68 rows (4/4 blocks, auto-schema=OK) | "
-        f"algebraic_3cell_peel=PASS | elapsed={res['timing_sec']['total']:.2f}s"
+        f"from_script_viterbi=68/68 rows (4/4 blocks) | discipline_gate=EXIT_2_OK | "
+        f"preflat_guard=PASS | algebraic_3cell_peel=PASS | elapsed={res['timing_sec']['total']:.2f}s"
     )
     return 0
 
@@ -2485,14 +2893,27 @@ def main() -> int:
     dec = sub.add_parser("decode", help="Decode and 2D Mod-97 verify a batch of DP-Stream photos/screenshots")
     dec.add_argument("inputs", nargs="+", help="Input image files, directory, or glob patterns (.heic/.jpg/.png)")
     dec.add_argument("--out-dir", required=True, help="Output working directory for flat images, decoded text & verified JSON")
-    dec.add_argument("--schema", default=None, help="Optional JSON table schema file [{id, ncols, exp_rows, block_rows, headers}, ...]")
+    dec.add_argument("--from-script", default=None, help="COOP Python pack script (.py) to auto-extract ordered table schema via AST")
+    dec.add_argument("--schema", default=None, help="JSON table schema file [{id, ncols, exp_rows, block_rows, headers}, ...]")
+    dec.add_argument("--allow-auto-schema", action="store_true", help="Explicitly allow schema-less inference ONLY when no source script exists")
     dec.add_argument("--overrides", default=None, help="Optional JSON overrides file (still strictly 2D Mod-97 validated)")
     dec.add_argument("--workers", type=int, default=4, help="Parallel worker count (default: 4)")
     dec.add_argument("--flat", action="store_true", help="Skip curved-monitor mesh dewarp (for clean screenshots)")
+    dec.add_argument("--no-reuse-flat", action="store_true", help="Force re-dewarping even if cached flat PNG already exists")
 
     args = ap.parse_args()
     if args.cmd == "self-test":
         return run_self_test()
+
+    if not args.from_script and not args.schema and not args.allow_auto_schema:
+        print(
+            "[DISCIPLINE-BLOCK] Refusing to decode without known table schema!\n"
+            "  Every COOP Dense-Pack report comes from an external Python pack script.\n"
+            "  Pass `--from-script <pack_script.py>` (zero manual JSON needed) and/or `--schema <schema.json>`.\n"
+            "  (Pass `--allow-auto-schema` ONLY for external images with no generating script.)",
+            file=sys.stderr,
+        )
+        return 2
 
     # Expand inputs cleanly in sorted order
     paths: list[str] = []
@@ -2509,7 +2930,9 @@ def main() -> int:
         print("[ERROR] No matching input image files found.", file=sys.stderr)
         return 2
 
-    specs = json.loads(Path(args.schema).read_text(encoding="utf-8")) if args.schema else None
+    script_specs = extract_schema_from_script(args.from_script) if args.from_script else None
+    json_specs = json.loads(Path(args.schema).read_text(encoding="utf-8")) if args.schema else None
+    specs = merge_script_and_json_schemas(script_specs, json_specs)
     res = decode_batch(
         paths,
         args.out_dir,
@@ -2517,6 +2940,7 @@ def main() -> int:
         overrides_path=args.overrides,
         workers=args.workers,
         force_flat=args.flat,
+        reuse_flat=(not args.no_reuse_flat),
         verbose=True,
     )
     return 0 if res["ok"] else 1
