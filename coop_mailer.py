@@ -23,8 +23,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import email.utils
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -46,6 +49,11 @@ GUARD_RULES_FILENAME = ".coop_guard_rules.json"
 DEFAULT_SMTP_HOST = "smtp.qq.com"
 DEFAULT_SMTP_PORT = 465
 VALID_TRANSPORTS = ("auto", "gmail", "smtp")
+VALID_CODE_TRANSPORTS = ("auto", "b64", "raw")
+COOP_B64_WRAP_COLS = 68
+_COOP_B64_BLOCK_RE = re.compile(
+    r"(?ms)^===COOP_B64_BEGIN===[ \t]*\r?\n(.*?)\r?\n===COOP_B64_DATA===[ \t]*\r?\n(.*?)\r?\n===COOP_B64_END===[ \t]*$"
+)
 
 if IS_WINDOWS:
     import ctypes.wintypes
@@ -481,7 +489,7 @@ def send_via_smtp(cfg: dict, secret: str, subject: str, body: str, to_override: 
     msg["Subject"] = subject
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg["Message-ID"] = email.utils.make_msgid(domain=cfg["from"].split("@", 1)[1])
-    msg.set_content(body, subtype="plain", charset="utf-8")
+    msg.set_content(body, subtype="plain", charset="utf-8", cte="base64")
 
     with connect_smtp(cfg, secret) as server:
         refused = server.send_message(msg)
@@ -716,16 +724,171 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
 ]
 
 
+_FENCED_CODE_RE = re.compile(r"```([ \t]*[a-zA-Z0-9_+-]*)[ \t]*\n(.*?)```", re.S)
+_SCRIPT_LANGS = {"python", "py", "javascript", "js", "mjs", "sh", "bash", "sql"}
+_AUTO_PACK_LANGS = {"python", "py", "mjs", "js", "javascript"}
+
+
+def _infer_script_filename(preceding_text: str, code_text: str, lang: str, idx: int) -> str:
+    """Infer target filename from code header comment or nearby prose (never fails)."""
+    m_hdr = re.search(r"(?m)^#\s*(?:file|filename)\s*[:=]\s*([A-Za-z0-9_.-]+)\s*$", code_text[:400])
+    if m_hdr:
+        return m_hdr.group(1)
+    ext = {"python": "py", "py": "py", "mjs": "mjs", "js": "js", "javascript": "js", "sql": "sql", "sh": "sh", "bash": "sh"}.get(lang.lower(), "py")
+    # Look in the last 1200 chars of prose before the code block for explicit filename mentions
+    tail = preceding_text[-1200:]
+    m_save = re.findall(r"(?:保存为|脚本|文件|spark-submit|python3|node)\s*[`'\"“]?\s*([A-Za-z0-9_.-]+\." + re.escape(ext) + r")\b", tail)
+    if m_save:
+        return m_save[-1]
+    m_any = re.findall(r"\b([A-Za-z0-9_.-]+\." + re.escape(ext) + r")\b", tail)
+    if m_any:
+        return m_any[-1]
+    return f"coop_script_{idx}.{ext}"
+
+
+def encode_coop_b64_block(code_text: str, filename: str, wrap_cols: int = COOP_B64_WRAP_COLS) -> tuple[str, dict]:
+    """Encode script as deterministic gzip+base64 wrapped strictly <=68 ASCII bytes/line + SHA-256."""
+    raw_bytes = code_text.replace("\r\n", "\n").encode("utf-8")
+    if not raw_bytes.endswith(b"\n"):
+        raw_bytes += b"\n"
+    sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+    gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
+    b64_str = base64.b64encode(gz_bytes).decode("ascii")
+    wrapped_lines = [b64_str[i : i + wrap_cols] for i in range(0, len(b64_str), wrap_cols)]
+    block = "\n".join(
+        [
+            "===COOP_B64_BEGIN===",
+            f"file={filename}",
+            "enc=gzip+base64",
+            f"bytes={len(raw_bytes)}",
+            f"sha256={sha256_hex}",
+            "===COOP_B64_DATA===",
+            *wrapped_lines,
+            "===COOP_B64_END===",
+        ]
+    )
+    meta = {
+        "file": filename,
+        "raw_bytes": len(raw_bytes),
+        "b64_bytes": len(b64_str),
+        "b64_lines": len(wrapped_lines),
+        "sha256": sha256_hex,
+    }
+    return block, meta
+
+
+def _unpacker_snippet() -> str:
+    """Return a <=67-byte/line pure-stdlib unpacker immune to 78-byte hard-wrapping, '>' quoting & self-match."""
+    return (
+        "```bash\n"
+        "# 无损还原脚本(防邮件硬折行,自动SHA-256校验):\n"
+        "python3 - <邮件原文路径> <<'PY'\n"
+        "import base64, gzip, hashlib, re, sys\n"
+        't = open(sys.argv[1], encoding="utf-8").read().replace("\\r", "")\n'
+        's = "===" + "COOP_B64_"\n'
+        'p1 = f"(?ms)^{s}BEGIN===[ \\t]*\\n(.*?)\\n{s}DATA===[ \\t]*\\n"\n'
+        'pat = p1 + f"(.*?)\\n{s}END===[ \\t]*$"\n'
+        "for hdr, body in re.findall(pat, t):\n"
+        '    m = dict(re.findall(r"(\\w+)=([^\\s]+)", hdr))\n'
+        '    b = gzip.decompress(base64.b64decode(re.sub(r"\\s+", "", body)))\n'
+        '    assert hashlib.sha256(b).hexdigest() == m["sha256"]\n'
+        '    open(m["file"], "wb").write(b)\n'
+        '    print("UNPACK_OK", m["file"], len(b), m["sha256"][:12])\n'
+        "PY\n"
+        "```"
+    )
+
+
+def unpack_coop_b64_blocks(text: str) -> list[dict]:
+    """Decode and SHA-256 verify all COOP_B64 envelopes from text (survives arbitrary hard-wrapping)."""
+    results: list[dict] = []
+    for hdr, body in _COOP_B64_BLOCK_RE.findall(text):
+        meta = dict(re.findall(r"(\w+)=([^\s]+)", hdr))
+        fname = meta.get("file") or f"coop_script_{len(results) + 1}.py"
+        expected_sha = (meta.get("sha256") or "").strip().lower()
+        clean_b64 = re.sub(r"\s+", "", body)
+        raw_gz = base64.b64decode(clean_b64)
+        enc = (meta.get("enc") or "gzip+base64").lower()
+        raw = gzip.decompress(raw_gz) if "gzip" in enc else raw_gz
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        if expected_sha and actual_sha != expected_sha:
+            raise ValueError(f"COOP_B64 SHA-256 校验失败 ({fname}): expected={expected_sha} actual={actual_sha}")
+        results.append(
+            {
+                "file": fname,
+                "bytes": len(raw),
+                "sha256": actual_sha,
+                "content": raw,
+                "text": raw.decode("utf-8", errors="replace"),
+            }
+        )
+    return results
+
+
+def pack_body_code_blocks(body: str, mode: str = "auto") -> tuple[str, list[dict]]:
+    """Replace long/wide fenced script blocks with <=68-col COOP_B64 lossless envelopes."""
+    norm_mode = (mode or "auto").strip().lower()
+    if norm_mode not in VALID_CODE_TRANSPORTS:
+        raise ValueError(f"不支持的 --code-transport 模式: {mode}（可选: {', '.join(VALID_CODE_TRANSPORTS)}）")
+    if norm_mode == "raw":
+        return body, []
+
+    body_norm = body.replace("\r\n", "\n").replace("\r", "\n")
+    packed_metas: list[dict] = []
+    out_parts: list[str] = []
+    last_end = 0
+    snippet_inserted = False
+
+    for m in _FENCED_CODE_RE.finditer(body_norm):
+        lang = (m.group(1) or "").strip().lower()
+        code = m.group(2) or ""
+        lines = code.splitlines()
+        max_line_bytes = max((len(line.encode("utf-8")) for line in lines), default=0)
+
+        should_pack = False
+        if norm_mode == "b64":
+            should_pack = (lang in _SCRIPT_LANGS or not lang) and (len(lines) >= 5 or max_line_bytes > 72)
+        elif norm_mode == "auto":
+            # Auto-pack full Python/JS scripts (>=15 lines or wide >72-byte scripts) while keeping short bash DAG cards readable
+            should_pack = lang in _AUTO_PACK_LANGS and (len(lines) >= 15 or (len(lines) >= 5 and max_line_bytes > 72))
+
+        if not should_pack:
+            continue
+
+        out_parts.append(body_norm[last_end : m.start()])
+        fname = _infer_script_filename(body_norm[: m.start()], code, lang or "py", len(packed_metas) + 1)
+        b64_block, meta = encode_coop_b64_block(code, fname)
+        packed_metas.append(meta)
+        prefix = ""
+        if not snippet_inserted:
+            prefix = _unpacker_snippet() + "\n\n"
+            snippet_inserted = True
+        out_parts.append(prefix + b64_block)
+        last_end = m.end()
+
+    if not packed_metas:
+        return body, []
+    out_parts.append(body_norm[last_end:])
+    return "".join(out_parts), packed_metas
+
+
 def split_prose_and_code(body: str) -> tuple[str, str]:
-    """Split markdown email body into prose text and fenced code blocks (CRLF-safe)."""
+    """Split markdown email body into prose text and code blocks (transparently decoding COOP_B64 blocks)."""
     body_norm = body.replace("\r\n", "\n").replace("\r", "\n")
     code_chunks: list[str] = []
 
-    def _capture(match: re.Match) -> str:
-        code_chunks.append(match.group(1) or "")
+    def _capture_b64(match: re.Match) -> str:
+        decoded = unpack_coop_b64_blocks(match.group(0))
+        for item in decoded:
+            code_chunks.append(item["text"])
         return "\n"
 
-    prose = re.sub(r"```[ \t]*[a-zA-Z0-9_+-]*[ \t]*\n(.*?)```", _capture, body_norm, flags=re.S)
+    def _capture_fenced(match: re.Match) -> str:
+        code_chunks.append(match.group(2) or "")
+        return "\n"
+
+    prose = _COOP_B64_BLOCK_RE.sub(_capture_b64, body_norm)
+    prose = _FENCED_CODE_RE.sub(_capture_fenced, prose)
     return prose, "\n\n".join(code_chunks)
 
 
@@ -886,10 +1049,27 @@ def cmd_lint(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_unpack(args: argparse.Namespace) -> int:
+    src = Path(args.input_file).read_text(encoding="utf-8")
+    items = unpack_coop_b64_blocks(src)
+    if not items:
+        raise ValueError(f"未在 {args.input_file} 中找到 ===COOP_B64_BEGIN=== 代码封包")
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for item in items:
+        target = out_dir / Path(item["file"]).name
+        target.write_bytes(item["content"])
+        written.append({"file": str(target), "bytes": item["bytes"], "sha256": item["sha256"]})
+    print(json.dumps({"ok": True, "count": len(written), "files": written}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_send(args: argparse.Namespace) -> int:
     cfg = load_config()
     body, body_file = _read_body_arg(args)
 
+    # Always lint raw (or transparently decoded) body BEFORE packing!
     guard = run_preflight_guard(args.subject, body, rules_path=args.guard_rules)
     override_reason = (args.override_reason or "").strip()
     if not guard["ok"] and not override_reason:
@@ -908,18 +1088,25 @@ def cmd_send(args: argparse.Namespace) -> int:
         )
         return 1
 
+    code_transport = getattr(args, "code_transport", "auto") or "auto"
+    wire_body, packed_scripts = pack_body_code_blocks(body, mode=code_transport)
+    wire_body_file = None if packed_scripts else body_file
+
     res = dispatch_email(
         cfg,
         args.subject,
-        body,
+        wire_body,
         transport_override=args.transport,
         to_override=args.to_addr,
-        body_file=body_file,
+        body_file=wire_body_file,
         from_alias=args.from_alias,
         as_md=args.md,
         as_html=args.html,
         create_draft=args.draft,
     )
+    res["code_transport"] = code_transport
+    if packed_scripts:
+        res["packed_scripts"] = packed_scripts
     res["guard"] = {
         "ok": guard["ok"],
         "rules_source": guard["rules_source"],
@@ -1081,6 +1268,53 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
     )
     assert g_sharded["ok"] is True and g_sharded["warning_count"] == 0, f"expected clean sharded pass, got {g_sharded}"
 
+    # COOP_B64 lossless transport unit tests (72-byte safety + 50-col hard-wrap torture + lint anti-bypass)
+    sample_py = (
+        "#!/usr/bin/env python3\n"
+        "# 中文注释与超长SQL行测试\n"
+        "LONG_LINE = '" + ("SELECT a, b, c FROM tbl WHERE x = '测试机构A' AND " * 4) + "1=1'\n"
+        + "\n".join(f"x_{i} = {i} * 2" for i in range(20))
+        + "\n"
+    )
+    sample_mail = (
+        "# 命令\n"
+        "```bash\n"
+        "python3 demo_job.py --mode self-test\n"
+        "```\n"
+        "保存为 `demo_job.py`：\n"
+        "```python\n"
+        + sample_py
+        + "```\n"
+    )
+    packed_mail, metas = pack_body_code_blocks(sample_mail, mode="auto")
+    assert len(metas) == 1 and metas[0]["file"] == "demo_job.py", f"unexpected pack meta: {metas}"
+    assert "python3 demo_job.py --mode self-test" in packed_mail, "short bash block must stay readable"
+    for snip_ln in _unpacker_snippet().splitlines():
+        assert len(snip_ln.encode("utf-8")) <= 72, f"unpacker line too wide ({len(snip_ln.encode('utf-8'))}B): {snip_ln}"
+    b64_part = _COOP_B64_BLOCK_RE.search(packed_mail)
+    assert b64_part is not None, "missing COOP_B64 block"
+    for b_ln in b64_part.group(0).splitlines():
+        assert len(b_ln.encode("utf-8")) <= 72, f"COOP_B64 line too wide ({len(b_ln.encode('utf-8'))}B): {b_ln}"
+
+    # Torture test: aggressively hard-wrap Base64 payload every 50 chars with CRLF (simulating harsh mail gateway)
+    def _mangle_b64(match: re.Match) -> str:
+        hdr, body = match.group(1), re.sub(r"\s+", "", match.group(2))
+        mangled = "\r\n".join(body[i : i + 50] for i in range(0, len(body), 50))
+        return f"===COOP_B64_BEGIN===  \r\n{hdr}\r\n===COOP_B64_DATA=== \r\n{mangled}\r\n===COOP_B64_END=== "
+
+    mangled_mail = _COOP_B64_BLOCK_RE.sub(_mangle_b64, packed_mail)
+    unpacked = unpack_coop_b64_blocks(mangled_mail)
+    assert len(unpacked) == 1 and unpacked[0]["file"] == "demo_job.py" and unpacked[0]["text"] == sample_py, (
+        "COOP_B64 roundtrip failed after 50-col hard-wrap torture!"
+    )
+
+    # Lint anti-bypass test: pre-packed COOP_B64 containing bad code must STILL be blocked by lint!
+    bad_b64, _ = encode_coop_b64_block("cr_amt = pick_col(c, ['a'], '0.0')\n", "bad.py")
+    g_b64_bad = run_preflight_guard("[COOP-CMD]", bad_b64, rules_data={})
+    assert not g_b64_bad["ok"] and any(b["id"] == "BUILTIN_NO_SILENT_ZERO_MONEY_COL" for b in g_b64_bad["blocks"]), (
+        f"expected pre-encoded COOP_B64 bad code to be blocked, got {g_b64_bad}"
+    )
+
     if IS_WINDOWS:
         sample = b"dpapi-roundtrip-check-12345"
         enc = dpapi_encrypt(sample)
@@ -1105,6 +1339,7 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
                 "gmail_authenticated": bool(gmail_auth.get("authenticated")),
                 "to_configured": bool((cfg.get("to") or "").strip()),
                 "guard_engine": "ok",
+                "coop_b64_transport": "ok",
                 "external_guard_rules": str(find_guard_rules()) if find_guard_rules() else None,
             },
             ensure_ascii=False,
@@ -1142,12 +1377,18 @@ def main() -> int:
     p_lint.add_argument("--guard-rules", help="可选：外部私有门禁规则 JSON 路径")
     p_lint.set_defaults(func=cmd_lint)
 
-    p_send = sub.add_parser("send", help="发送邮件（或创建 Gmail 草稿；默认过发信前质量门禁）")
+    p_unpack = sub.add_parser("unpack", help="从含 COOP_B64 封包的邮件原文无损还原脚本并校验 SHA-256")
+    p_unpack.add_argument("input_file", help="邮件原文文件路径")
+    p_unpack.add_argument("--out-dir", default=".", help="输出目录（默认当前目录）")
+    p_unpack.set_defaults(func=cmd_unpack)
+
+    p_send = sub.add_parser("send", help="发送邮件（或创建 Gmail 草稿；默认过质量门禁并自动启用防硬折行 COOP_B64 代码封包）")
     p_send.add_argument("--subject", required=True)
     p_send.add_argument("--body")
     p_send.add_argument("--body-file")
     p_send.add_argument("--to", dest="to_addr")
     p_send.add_argument("--transport", choices=VALID_TRANSPORTS)
+    p_send.add_argument("--code-transport", choices=VALID_CODE_TRANSPORTS, default="auto", help="代码防折行模式：auto(默认自动B64封包长Python/JS脚本) | b64 | raw")
     p_send.add_argument("--from-alias", help="可选：Gmail 已验证 Send-As 别名")
     p_send.add_argument("--md", action="store_true", help="Gmail 模式将正文按 Markdown 渲染")
     p_send.add_argument("--html", action="store_true", help="Gmail 模式将正文按 HTML 渲染")
