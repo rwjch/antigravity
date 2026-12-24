@@ -704,6 +704,15 @@ BUILTIN_REQUIRED_RULES: list[dict] = [
         "severity": "warn",
         "message": "建议在集群/本地脚本中加入关键财务列非零率检查与 LEFT JOIN 零扇出守恒断言",
     },
+    {
+        "id": "BUILTIN_COOP32_MICROSTEP_SHARDING",
+        "if_code_present": True,
+        "when_pattern": r"(?:--mode\s+cluster\b|SparkSession\.builder)",
+        "pattern": r"(?:--step\b|--steps\b|run_step\b|STEP_REGISTRY|SINGLE_STEP_OK)",
+        "scope": "code",
+        "severity": "warn",
+        "message": "COOP-MODE 3.2 规范：集群取数脚本应拆分为原子 --step 微任务（每步独立即时落盘 _meta_manifest_<step> + 支持多核并行与 --resume 续跑）；若确为单步轻量脚本请在注释标注 SINGLE_STEP_OK",
+    },
 ]
 
 
@@ -1055,6 +1064,22 @@ def cmd_self_test(_args: argparse.Namespace) -> int:
         rules_data={},
     )
     assert g_good_eng["ok"] is True and g_good_eng["warning_count"] == 0, f"expected clean Fail-Fast pass, got {g_good_eng}"
+
+    g_mono = run_preflight_guard(
+        "[COOP-CMD]",
+        "SCRIPT_PATCH_DIFF\n```python\nspark = SparkSession.builder.getOrCreate()\ndf.coalesce(1).write.mode('overwrite').parquet(out)\n_manifest = 1\nassert True\n```\n",
+        rules_data={},
+    )
+    assert g_mono["ok"] is True and any(w["id"] == "BUILTIN_COOP32_MICROSTEP_SHARDING" for w in g_mono["warnings"]), (
+        f"expected COOP32 microstep warning on monolithic Spark script, got {g_mono}"
+    )
+
+    g_sharded = run_preflight_guard(
+        "[COOP-CMD]",
+        "SCRIPT_PATCH_DIFF\n```python\n# --step s0_base\nspark = SparkSession.builder.getOrCreate()\ndf.coalesce(1).write.mode('overwrite').parquet(out)\n_manifest = 1\nassert True\n```\n",
+        rules_data={},
+    )
+    assert g_sharded["ok"] is True and g_sharded["warning_count"] == 0, f"expected clean sharded pass, got {g_sharded}"
 
     if IS_WINDOWS:
         sample = b"dpapi-roundtrip-check-12345"
